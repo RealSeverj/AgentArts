@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import base64
 from io import BytesIO
+import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -266,8 +268,83 @@ class HospitalClosedLoopTests(unittest.TestCase):
         parser = root_run.build_parser()
         self.assertIsNone(parser.parse_args([]).command)
         self.assertEqual(parser.parse_args(["local"]).command, "local")
+        self.assertEqual(parser.parse_args(["local", "--llm", "maas"]).llm, "maas")
+        self.assertEqual(parser.parse_args(["doctor"]).command, "doctor")
         self.assertEqual(parser.parse_args(["test"]).command, "test")
         self.assertEqual(parser.parse_args(["export"]).command, "export")
+
+    def test_load_local_env_respects_existing_environment(self):
+        import run as root_run
+
+        (self.root / ".env.local").write_text(
+            "# comment line\n"
+            "RETINA_LLM_MODE='maas'\n"
+            "export MAAS_API_KEY=\"from-dotenv-local\"\n"
+            "RETINA_PORT=8123\n",
+            encoding="utf-8",
+        )
+        with patch.dict(os.environ, {"MAAS_API_KEY": "from-shell"}, clear=False):
+            os.environ.pop("RETINA_LLM_MODE", None)
+            os.environ.pop("RETINA_PORT", None)
+            loaded = root_run._load_local_env(self.root)
+            self.assertEqual([p.name for p in loaded], [".env.local"])
+            self.assertEqual(os.environ["RETINA_LLM_MODE"], "maas")
+            self.assertEqual(os.environ["MAAS_API_KEY"], "from-shell")
+            self.assertEqual(os.environ["RETINA_PORT"], "8123")
+            os.environ.pop("RETINA_LLM_MODE", None)
+            os.environ.pop("RETINA_PORT", None)
+
+    def test_patient_reply_blends_warm_tone_with_referral_levels(self):
+        from inference.clinical_workflow import evaluate_care_rules
+        from inference.hospital_system import HospitalSystemStore
+        from tests.test_clinical_referral import make_screening
+
+        store = HospitalSystemStore(self.root / "hospital-tone", public_origin=VISUAL_ORIGIN)
+        patient = {"phone": "13900139010", "name": "陈阿姨", "age": 62, "gender": "女",
+                   "chronic_history": "2型糖尿病3年", "eye_history": ""}
+        try:
+            for grade, hits, quality, expected_reply, expected_html in (
+                (0, (), "Good", ("好消息", "您可以放宽心", "12 个月"), ("这次检查未见明显糖网病变", "好消息")),
+                (2, (("multidisease", "DR"),), "Good", ("先不用过度紧张", "2 周至 1 个月"), ("值得请眼科大夫看一看的变化", "2 周至 1 个月")),
+                (4, (("multidisease", "DR"),), "Good", ("高度重视", "1–2 周"), ("尽快联系专科评估", "急诊")),
+                (0, (), "Reject", ("模糊或反光", "重新拍一张"), ("建议重新拍一张",)),
+            ):
+                with self.subTest(grade=grade, quality=quality):
+                    scr = make_screening(grade, quality=quality, hits=hits)
+                    care = evaluate_care_rules(scr, {"eye": "left", "symptoms": [], "history": []})
+                    rep_id = f"rep_tone_{grade}_{quality}"
+                    img_id = f"img_tone_{grade}_{quality}"
+                    with store._conn() as conn:
+                        conn.execute(
+                            "INSERT OR IGNORE INTO his_patients (phone, name, age, gender, chronic_history, eye_history, created_utc) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            (patient["phone"], patient["name"], patient["age"], patient["gender"],
+                             patient["chronic_history"], patient["eye_history"], "2026-11-28T00:00:00+00:00"),
+                        )
+                        conn.execute(
+                            "INSERT OR REPLACE INTO his_images (image_id, phone, eye, captured_utc, note, image_relpath, image_sha256, status, latest_report_id) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, 'analyzed', ?)",
+                            (img_id, patient["phone"], "left", "2026-11-28T00:00:00+00:00", "测试样片",
+                             f"{img_id}.jpg", "a" * 64, rep_id),
+                        )
+                        conn.execute(
+                            "INSERT OR REPLACE INTO his_reports VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            (rep_id, img_id, patient["phone"], "left", "2026-11-28T00:00:00+00:00",
+                             grade if quality != "Reject" else None, care["care_priority"],
+                             json.dumps(scr, ensure_ascii=False), json.dumps(care, ensure_ascii=False), "null", 0),
+                        )
+                    report_dict = store.get_report(rep_id)
+                    reply = store.build_patient_reply({
+                        "patient": patient, "eye": "left", "has_image": True,
+                        "has_new_image": True, "report": report_dict,
+                    })
+                    for frag in expected_reply:
+                        self.assertIn(frag, reply)
+                    html = store.render_patient_report_html(rep_id) or ""
+                    for frag in expected_html:
+                        self.assertIn(frag, html)
+        finally:
+            store.close()
 
 
 if __name__ == "__main__":

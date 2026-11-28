@@ -44,6 +44,21 @@ def new_machine_key():
     return key_file.read_text(encoding="ascii").strip()
 
 
+def _resolve_llm_mode(args) -> str:
+    use_local = getattr(args, "local_llm", False)
+    use_maas = getattr(args, "maas_llm", False)
+    if use_local and use_maas:
+        raise ValueError("请选择一种报告解读服务：--local-llm 或 --maas-llm。")
+    if use_maas:
+        return "maas"
+    if use_local:
+        return "local"
+    mode = (getattr(args, "llm_mode", None) or "none").strip().lower()
+    if mode not in {"auto", "maas", "local", "none"}:
+        raise ValueError(f"不支持的报告解读模式：{mode}")
+    return mode
+
+
 def serve(args):
     import uvicorn
     from inference.app import create_app
@@ -51,32 +66,33 @@ def serve(args):
     settings = replace(service_settings(args.device), api_key=new_machine_key(),
                        visual_origin=args.public_origin)
     llm_context = nullcontext()
-    use_local = getattr(args, "local_llm", False)
-    use_maas = getattr(args, "maas_llm", False)
-    if use_local and use_maas:
-        raise ValueError("请选择一种报告解读服务：--local-llm 或 --maas-llm。")
-    if (use_local or use_maas) and (args.host not in {"127.0.0.1", "localhost", "::1"} or args.public_origin):
-        print("[大模型解读] 启用条件为本机回环地址和本机门户。", flush=True)
-    elif use_maas:
-        from inference.local_llm import MaaSReportExplainer
-
+    llm_mode = _resolve_llm_mode(args)
+    if llm_mode != "none" and (args.host not in {"127.0.0.1", "localhost", "::1"} or args.public_origin):
+        if llm_mode in {"maas", "local"}:
+            print("[大模型解读] 启用条件为本机回环地址和本机门户。", flush=True)
+    elif llm_mode in {"auto", "maas", "local"}:
         api_key = os.environ.get("MAAS_API_KEY", "").strip()
-        if api_key:
-            llm_context = nullcontext(MaaSReportExplainer(api_key=api_key))
-            print("[华为 MaaS] 已配置 DeepSeek 报告解读。", flush=True)
-        else:
-            print("[华为 MaaS] 请设置 MAAS_API_KEY 以启用 DeepSeek 解读，病例报告可继续使用。", flush=True)
-    elif use_local:
-        from inference.local_llm import DEFAULT_LOCAL_LLM_PORT
-        from portable.local_llm_server import local_llm_server
+        if llm_mode == "maas" or (llm_mode == "auto" and api_key):
+            from inference.local_llm import MaaSReportExplainer
 
-        llm_port = getattr(args, "local_llm_port", None)
-        if llm_port is None:
-            llm_port = DEFAULT_LOCAL_LLM_PORT
-        if not 1 <= llm_port <= 65535 or llm_port == args.port:
-            print("[本地大模型] 请指定一个与门户不同的有效端口。", flush=True)
-        else:
-            llm_context = local_llm_server(ROOT, llm_port)
+            if api_key:
+                llm_context = nullcontext(MaaSReportExplainer(api_key=api_key))
+                print("[华为 MaaS] 已配置 DeepSeek 报告解读。", flush=True)
+            else:
+                print("[华为 MaaS] 请设置 MAAS_API_KEY 以启用 DeepSeek 解读，病例报告可继续使用。", flush=True)
+        elif llm_mode == "local" or llm_mode == "auto":
+            from inference.local_llm import DEFAULT_LOCAL_LLM_PORT
+            from portable.local_llm_server import local_llm_installed, local_llm_server
+
+            llm_port = getattr(args, "local_llm_port", None)
+            if llm_port is None:
+                llm_port = DEFAULT_LOCAL_LLM_PORT
+            if not 1 <= llm_port <= 65535 or llm_port == args.port:
+                print("[本地大模型] 请指定一个与门户不同的有效端口。", flush=True)
+            elif llm_mode == "auto" and not local_llm_installed(ROOT):
+                print("[报告解读] 未配置 MAAS_API_KEY 且未检测到本地 GGUF，已跳过大模型解读，主服务与门户可正常使用。", flush=True)
+            else:
+                llm_context = local_llm_server(ROOT, llm_port)
 
     with llm_context as report_explainer:
         app = create_app(settings, report_explainer=report_explainer)

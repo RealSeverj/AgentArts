@@ -20,10 +20,20 @@ def _port_in_use(port: int) -> bool:
         return True
 
 
-def _start_server(root: Path, port: int) -> subprocess.Popen | None:
+def local_llm_paths(root: Path) -> tuple[Path, Path]:
+    """Return paths to the bundled llama-server executable and Qwen GGUF weight."""
     runtime = root / "inference_runtime" / "local_llm"
-    executable = runtime / "llama.cpp" / "llama-server.exe"
-    model = runtime / "qwen2.5-1.5b-ollama.gguf"
+    return runtime / "llama.cpp" / "llama-server.exe", runtime / "qwen2.5-1.5b-ollama.gguf"
+
+
+def local_llm_installed(root: Path) -> bool:
+    """Return True when both local llama-server executable and GGUF weight exist."""
+    executable, model = local_llm_paths(root)
+    return executable.is_file() and model.is_file()
+
+
+def _start_server(root: Path, port: int) -> subprocess.Popen | None:
+    executable, model = local_llm_paths(root)
     if not executable.is_file() or not model.is_file():
         print("[本地大模型] 找不到随项目提供的推理程序或权重，病例报告可继续使用。", flush=True)
         return None

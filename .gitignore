@@ -12,6 +12,7 @@ dist/
 # Local configuration and credentials
 .env
 .env.*
+!.env.example
 *.dpapi
 *.key
 *.pem
@@ -42,11 +43,16 @@ dist/
 /output/
 /runs/
 /data/
-/inference_runtime/
+/inference_runtime/*
+!/inference_runtime/local_gpu/
+/inference_runtime/local_gpu/*
+!/inference_runtime/local_gpu/retina_public_sample_proxy.jpg
 /examples/*.jpg
+!/examples/IDRiD_03.jpg
 /examples/*.jpeg
 /examples/*.png
 /inference/reference_cases/*/*.png
+!/inference/reference_cases/idrid_03/masks.png
 *.sqlite
 *.sqlite3
 *.sqlite3-*

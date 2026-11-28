@@ -770,32 +770,52 @@ class HospitalSystemStore:
         else:
             opener = f"{name}您好，医院暂时还没有上传新的{eye_cn}照片，我帮您调出了最近一次的检查报告："
 
+        def _concern_clause(*, extra_dr: str | None = None) -> str:
+            items = _friendly_labels(sorted(reached - {"ABNORMAL"}))
+            if extra_dr and "DR" not in reached:
+                items.insert(0, extra_dr)
+            if not items:
+                return ""
+            return f"（主要集中在{'、'.join(items)}）"
+
         if care["care_priority"] == "urgent_ophthalmology":
-            body = "您描述的症状需要立即评估，请现在前往眼科急诊。"
+            body = "您提到的症状需要立刻引起重视，建议您现在就前往眼科急诊由医生当面排查，不要继续等待。"
         elif care["care_priority"] == "retake_image":
             body = (
-                f"这张{eye_cn}照片暂时无法可靠判读，建议请拍片技师帮您重新拍一张清晰的眼底照。"
+                f"这张{eye_cn}照片稍微有点模糊或反光，为了不给出不靠谱的判断，系统没有硬出结论。"
+                "下次复查时请拍片技师帮您重新拍一张清晰的眼底照就可以啦。"
             )
         elif level == "L1":
             body = (
-                f"这次{eye_cn}筛查没有发现明显的糖尿病视网膜病变，各项筛查指标均未达线。"
-                f"建议安排 **{plan}**。"
+                f"这次帮您看了{eye_cn}，好消息是：没有发现明显的糖尿病视网膜病变，其他重点筛查方向也都很平稳，您可以放宽心。"
+                f"平时注意规律用眼和血糖血压管理，建议安排 **{plan}** 就好。"
             )
-        elif level in {"L3", "L4"}:
-            next_step = "请尽快联系专科安排评估" if level == "L4" else "请预约眼科专科复核"
+        elif level == "L4":
+            clause = _concern_clause(
+                extra_dr="较明显的糖尿病视网膜变化线索" if dr_grade is not None and dr_grade >= 3 else None
+            )
             body = (
-                f"这次{eye_cn}检查有需要眼科医生复核的线索。"
-                f"{next_step}。建议安排 **{plan}**，就诊时请带上这份解读单。"
+                f"这次帮您看了{eye_cn}，发现几处需要高度重视的眼底变化信号{clause}，"
+                f"建议您不要拖延，尽快联系专科安排评估（建议安排 **{plan}**），就诊时请带上这份解读单和既往检查资料。"
+            )
+        elif level == "L3":
+            clause = _concern_clause(extra_dr="糖尿病相关的眼底变化线索" if dr_grade == 2 else None)
+            body = (
+                f"这次帮您看了{eye_cn}，系统发现了一些值得请眼科大夫仔细看一看的线索{clause}。"
+                f"先不用过度紧张，AI 筛查不能代替医生面诊，建议您安排 **{plan}**，就诊时顺手带上这份解读单方便医生参考。"
             )
         elif level == "L2":
             findings = _friendly_labels(sorted(reached - {"ABNORMAL"}))
             if dr_grade == 1 and "DR" not in reached:
                 findings.insert(0, "轻度糖尿病相关的眼底变化线索")
             detail = "、".join(findings) or "轻度眼底变化线索"
-            body = f"这次{eye_cn}检查提示{detail}。建议安排 **{plan}**。"
+            body = (
+                f"这次帮您看了{eye_cn}，整体不算紧急情况，主要是看到一些轻度的眼底变化线索（{detail}）。"
+                f"平时注意规律作息、控制好血糖和血压，建议安排 **{plan}** 跟踪观察一下就行。"
+            )
         else:
             detail = "已完成的糖网分级没有发现明显的糖尿病视网膜病变。" if dr_grade == 0 and "DR" not in reached else ""
-            body = f"{detail}本次{eye_cn}筛查仍需补充评估。建议安排 **{plan}**。"
+            body = f"{detail}本次{eye_cn}筛查还有一些信息需要医生结合检查补充确认，建议安排 **{plan}**，由眼科医生帮您进一步把关。"
 
         comp_text = f"\n\n{comp['patient_note']}" if comp else ""
         safety_note = decision.get("safety_note") if level in {"L3", "L4"} else None
@@ -851,29 +871,33 @@ class HospitalSystemStore:
         safety_note = decision.get("safety_note") or ""
 
         if care["care_priority"] == "urgent_ophthalmology":
-            headline = "请立即前往眼科急诊"
+            headline = "请立即前往眼科急诊排查"
             tone_cls = "tone-urgent"
-            comfort = "请告知医生症状开始的时间和受影响的眼睛。"
+            comfort = "您描述的症状属于眼科急症警示信号，请现在前往眼科急诊，并告知医生症状起始时间和受影响的眼睛。"
         elif care["care_priority"] == "retake_image":
-            headline = "照片需要重拍或由医生确认"
+            headline = "这张照片有点模糊，建议重新拍一张"
             tone_cls = "tone-info"
-            comfort = "目前这张照片无法可靠判读。请按建议补充清晰的眼底照。"
+            comfort = "照片存在模糊或反光，为了不耽误判断，系统没有硬出结论。请按建议请技师补拍清晰的眼底照，或由医生当面检查。"
         elif level == "L1":
-            headline = "目前这只眼未见明显糖网病变，整体状态平稳"
+            headline = "这次检查未见明显糖网病变，整体状态平稳"
             tone_cls = "tone-ok"
-            comfort = "本次各项筛查指标均未达线，请按建议安排年度眼科检查。"
-        elif level in {"L3", "L4"}:
-            headline = "请尽快联系专科安排评估" if level == "L4" else "请预约眼科医生复核"
-            tone_cls = "tone-urgent" if level == "L4" else "tone-warn"
-            comfort = "请携带这份解读单和既往眼科检查资料，由医生结合面诊评估。"
+            comfort = "好消息，本次各项重点筛查方向都很平稳，没有发现明显的糖尿病视网膜病变，您可以放宽心。平时保持规律用眼，按建议定期复查就好。"
+        elif level == "L4":
+            headline = "发现需要高度重视的变化，请尽快联系专科评估"
+            tone_cls = "tone-urgent"
+            comfort = "建议您不要拖延，尽快联系对应眼科专科由医生当面复核，就诊时请携带这份解读单和既往眼底检查记录。"
+        elif level == "L3":
+            headline = "发现一些值得请眼科大夫看一看的变化"
+            tone_cls = "tone-warn"
+            comfort = "先不用过度紧张，AI 筛查不能代替医生面诊。建议您按下方时间预约眼科专科复核，就诊时带上这份解读单和既往资料，方便医生对照判断。"
         elif level == "L2":
-            headline = "眼底变化建议按期复查"
+            headline = "整体表现平稳，有轻度变化按期复查就好"
             tone_cls = "tone-mild"
-            comfort = "本次筛查有轻度眼底变化线索，请按建议时间复查。"
+            comfort = "照片中没有紧急危险信号，仅提示一些轻度或常见的眼底变化线索。平时注意控好血糖血压，按建议周期去眼科跟踪观察即可。"
         else:
             headline = "本次筛查仍需补充评估"
             tone_cls = "tone-info"
-            comfort = "请按下方建议补充检查，由眼科医生结合完整结果评估。"
+            comfort = "本次筛查仍有部分信息需要补充确认，请按下方建议由眼科医生结合完整结果为您进一步把关。"
 
         friendly_list = _friendly_labels(sorted(reached - {"ABNORMAL"}))
         if care["care_priority"] == "retake_image":
