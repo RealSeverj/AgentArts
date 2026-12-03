@@ -17,6 +17,7 @@ from fastapi.security import APIKeyHeader
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
+from inference.agentarts_client import CloudChatUnavailable
 from inference.clinical_review import build_clinical_review
 from inference.clinical_workflow import (
     CareEvaluateRequest,
@@ -34,6 +35,7 @@ from inference.hospital_system import (
 )
 from inference.image_io import InputImageError, URLFetchPolicy, fetch_and_decode_image
 from inference.local_llm import LocalExplanationUnavailable
+from inference.patient_graph import PatientInferenceBusy, build_patient_graph, invoke_patient_graph
 from inference.schemas import FundusResponse, ScreenRequest, failure_response
 from inference.settings import Settings
 
@@ -104,7 +106,8 @@ class RequestBoundary:
         return await self.app(scope, receive, identified_send)
 
 
-def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, report_explainer=None):
+def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, report_explainer=None,
+               cloud_chat=None):
     settings = settings or Settings.from_env()
     policy = URLFetchPolicy(**settings.image_policy)
     gate = threading.BoundedSemaphore(settings.max_concurrent_requests)
@@ -163,6 +166,10 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
                   docs_url="/docs" if settings.docs_enabled else None, redoc_url=None,
                   openapi_url="/openapi.json" if settings.docs_enabled else None)
     app.state.engine = injected_engine
+    patient_graph = build_patient_graph(
+        hospital, get_engine=lambda: app.state.engine, inference_gate=gate,
+        explain=getattr(report_explainer, "explain_patient", None),
+    )
     app.add_middleware(RequestBoundary, max_body_bytes=settings.max_body_bytes)
 
     def request_id(request):
@@ -192,10 +199,12 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
 
     @app.get("/v1/demo", include_in_schema=False)
     @app.get("/v1/portal", include_in_schema=False)
-    def demo_workbench_page():
+    def demo_workbench_page(request: Request):
         from inference.portal_pages import render_dual_portal_html
 
-        html_doc = render_dual_portal_html(ready=ready())
+        html_doc = render_dual_portal_html(
+            ready=ready(), cloud_available=cloud_chat is not None and _local_report_request(request),
+        )
         headers = {
             "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff",
@@ -510,8 +519,30 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
         return safe_json({"ok": True, **result})
 
     @app.post("/v1/his/portal/chat", include_in_schema=False)
-    def his_portal_chat(body: PortalChatRequest):
+    def his_portal_chat(body: PortalChatRequest, request: Request):
         from inference.portal_pages import handle_portal_chat
+
+        if body.backend == "cloud":
+            if body.role != "patient":
+                return safe_json({"ok": False, "reply": "云端演示仅支持患者端。"}, 422)
+            if cloud_chat is None or not _local_report_request(request):
+                return safe_json({"ok": False, "reply": "此门户暂未启用云端演示，可继续使用本地。"}, 503)
+            try:
+                return safe_json(cloud_chat.chat(body))
+            except ValueError as error:
+                return safe_json({"ok": False, "reply": str(error)}, 422)
+            except CloudChatUnavailable as error:
+                return safe_json({"ok": False, "reply": str(error)}, 502)
+
+        if body.role == "patient":
+            try:
+                return safe_json(invoke_patient_graph(
+                    patient_graph, body, allow_explanation=_local_report_request(request),
+                ))
+            except PatientInferenceBusy as err:
+                return safe_json({"ok": False, "reply": str(err)}, 429)
+            except RuntimeError as err:
+                return safe_json({"ok": False, "reply": str(err)}, 503)
 
         if not gate.acquire(blocking=False):
             return safe_json({"ok": False, "reply": "推理服务正忙，请稍候片刻再试。"}, 429)

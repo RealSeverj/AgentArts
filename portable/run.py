@@ -61,13 +61,25 @@ def _resolve_llm_mode(args) -> str:
 
 def serve(args):
     import uvicorn
+    from inference.agentarts_client import AgentArtsPortalClient
     from inference.app import create_app
 
     settings = replace(service_settings(args.device), api_key=new_machine_key(),
                        visual_origin=args.public_origin)
     llm_context = nullcontext()
     llm_mode = _resolve_llm_mode(args)
-    if llm_mode != "none" and (args.host not in {"127.0.0.1", "localhost", "::1"} or args.public_origin):
+    local_portal = args.host in {"127.0.0.1", "localhost", "::1"} and not args.public_origin
+    cloud_chat = None
+    if local_portal:
+        try:
+            cloud_chat = AgentArtsPortalClient.from_env()
+        except (ImportError, ValueError):
+            print("[云端演示] 请检查 AgentArts SDK 和本机 Runtime 配置。", flush=True)
+        else:
+            if cloud_chat is not None:
+                print("[云端演示] 已启用患者门户的 AgentArts 切换。", flush=True)
+
+    if llm_mode != "none" and not local_portal:
         if llm_mode in {"maas", "local"}:
             print("[大模型解读] 启用条件为本机回环地址和本机门户。", flush=True)
     elif llm_mode in {"auto", "maas", "local"}:
@@ -95,7 +107,7 @@ def serve(args):
                 llm_context = local_llm_server(ROOT, llm_port)
 
     with llm_context as report_explainer:
-        app = create_app(settings, report_explainer=report_explainer)
+        app = create_app(settings, report_explainer=report_explainer, cloud_chat=cloud_chat)
         uvicorn.run(app, host=args.host, port=args.port, access_log=False, proxy_headers=False)
 
 

@@ -31,6 +31,14 @@ QUALITY_SUMMARIES = {
     "Usable": "本次眼底照片可以判读，图像质量有限。",
     "Reject": "本次照片质控未通过，需要重拍或由医生核实原图。",
 }
+PATIENT_FOCUS = {
+    "DR1": "照片里有一点和糖尿病有关的眼底变化。把这次和以后拍的照片放在一起，医生更容易看清有没有变化。",
+    "DR2": "照片里看到一些与糖尿病有关的眼底变化。带上这张照片和以前的检查，医生可以对着看，进一步确认情况。",
+    "DR3": "照片里有比较明显的眼底变化线索。医生需要结合原图和面诊，再确认变化的范围和程度。",
+    "DR4": "照片里有值得医生仔细核对的眼底变化。面诊时结合原图和其他检查，才能进一步确认情况。",
+    "DR_SEVERE_REVIEW": "这次照片给出的分级还需要回看原图。医生可以对照原图，看看照片里有没有漏掉的变化。",
+    "SCREEN_NEGATIVE": "这次照片在已经完成的几个检查项目上没有看出明显异常。把报告留好，下次拍照时可以和这次对照。",
+}
 _POINT_CODES = {text: code for code, text in CLINICAL_EVIDENCE.items()}
 _ANALYSIS_TOPICS = (
     ("质控", "质量", "可判读", "清晰度", "图像可用"),
@@ -187,10 +195,11 @@ def _valid_evidence_ids(ids, evidence: dict, *, maximum: int) -> bool:
             and len(set(ids)) == len(ids))
 
 
-def _verified_selection(reply: dict, points: dict[str, str]) -> list[str]:
-    selection = _completion_json(reply, LOCAL_LLM_MODEL)
+def _verified_selection(reply: dict, points: dict[str, str], *,
+                        model: str = LOCAL_LLM_MODEL, maximum: int = 3) -> list[str]:
+    selection = _completion_json(reply, model)
     ids = selection.get("ids")
-    if set(selection) != {"ids"} or not _valid_evidence_ids(ids, points, maximum=3):
+    if set(selection) != {"ids"} or not _valid_evidence_ids(ids, points, maximum=maximum):
         raise LocalExplanationUnavailable("模型没有返回可核验的解读，请重试。")
     return [points[key] for key in ids]
 
@@ -386,6 +395,31 @@ class MaaSReportExplainer:
         if reply.get("model") != MAAS_MODEL:
             raise LocalExplanationUnavailable("解读服务返回的模型名称与项目配置不一致。")
         return reply
+
+    def explain_patient(self, decision: dict) -> str:
+        """Use MaaS to select one approved patient-facing explanation."""
+        if not self.is_available() or decision.get("status") in {"emergency", "image_ungradable"}:
+            return ""
+        points = {"A": "眼底照片能帮医生了解眼睛里面的情况。带上这份报告，医生可以结合以前的记录和这次检查一起看。"}
+        codes = list(dict.fromkeys(item.get("code") for item in decision.get("trigger_items") or []))
+        for code, key in zip((code for code in codes if code in PATIENT_FOCUS), "BCDEFGH"):
+            points[key] = PATIENT_FOCUS[code]
+        payload = {
+            "model": MAAS_MODEL,
+            "stream": False,
+            "temperature": 0,
+            "max_tokens": 60,
+            "thinking": {"type": "disabled"},
+            "messages": [
+                {"role": "system", "content": (
+                    "为患者挑选一句已经核实的眼底报告解释。有具体报告要点时优先选择具体项。"
+                    '只返回一个编号的 JSON 对象，例如 {"ids":["A"]}。'
+                )},
+                {"role": "user", "content": json.dumps(points, ensure_ascii=False)},
+            ],
+        }
+        reply = self._request_analysis(payload, timeout=12)
+        return _verified_selection(reply, points, model=MAAS_MODEL, maximum=1)[0]
 
     def explain(self, screening: dict, decision: dict) -> dict[str, str]:
         if not self.is_available():

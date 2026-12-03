@@ -5,7 +5,7 @@ Usage:
     python run.py doctor    # Check Python env, model weights, demo samples and LLM config
     python run.py test      # Run the unit test suite
     python run.py export --origin https://your-tunnel-url.trycloudflare.com
-    python run.py up        # Start local server + optional SSH tunnel via .env.local
+    python run.py up        # Start local API and the legacy fixed HTTPS relay
 """
 from __future__ import annotations
 
@@ -13,10 +13,10 @@ import argparse
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
-import threading
+
+from portable.ssh_tunnel import TunnelSupervisor
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_PUBLIC_ORIGIN = "https://retina.example.com"
@@ -28,13 +28,14 @@ DEFAULT_LLM_MODE = "auto"
 
 
 def _load_local_env(root: Path = ROOT) -> list[Path]:
-    """Load .env and .env.local without overriding existing shell environment variables."""
+    """Load defaults from .env and overrides from .env.local, below the shell environment."""
     loaded: list[Path] = []
+    values: dict[str, str] = {}
     for name in (".env", ".env.local"):
         env_path = root / name
         if not env_path.is_file():
             continue
-        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        for raw_line in env_path.read_text(encoding="utf-8-sig").splitlines():
             line = raw_line.strip()
             if not line or line.startswith("#"):
                 continue
@@ -48,8 +49,10 @@ def _load_local_env(root: Path = ROOT) -> list[Path]:
             if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
                 val = val[1:-1]
             if key:
-                os.environ.setdefault(key, val)
+                values[key] = val
         loaded.append(env_path)
+    for key, val in values.items():
+        os.environ.setdefault(key, val)
     return loaded
 
 
@@ -100,65 +103,6 @@ def _ensure_py310() -> None:
     raise SystemExit(code)
 
 
-class TunnelSupervisor:
-    """Keep an SSH reverse tunnel alive in a daemon thread and close cleanly on exit."""
-
-    def __init__(self, *, ssh_host: str, remote_port: int, local_host: str, local_port: int):
-        self.ssh_host = ssh_host
-        self.remote_port = remote_port
-        self.local_host = local_host
-        self.local_port = local_port
-        self._stop = threading.Event()
-        self._proc: subprocess.Popen[str] | None = None
-        self._lock = threading.Lock()
-        self._thread: threading.Thread | None = None
-
-    def start(self) -> None:
-        if not shutil.which("ssh"):
-            raise RuntimeError("未检测到系统 ssh 命令，无法建立公网反向隧道；可改用 python run.py local。")
-        self._thread = threading.Thread(target=self._loop, name="ssh-tunnel", daemon=True)
-        self._thread.start()
-
-    def _loop(self) -> None:
-        cmd = [
-            "ssh",
-            "-o", "ExitOnForwardFailure=yes",
-            "-o", "ServerAliveInterval=30",
-            "-o", "ServerAliveCountMax=3",
-            "-o", "BatchMode=yes",
-            "-N",
-            "-R", f"127.0.0.1:{self.remote_port}:{self.local_host}:{self.local_port}",
-            self.ssh_host,
-        ]
-        while not self._stop.is_set():
-            try:
-                with self._lock:
-                    if self._stop.is_set():
-                        break
-                    self._proc = subprocess.Popen(cmd)
-                proc = self._proc
-                proc.wait()
-            except OSError as exc:
-                print(f"[隧道] 启动失败：{exc}", flush=True)
-            finally:
-                with self._lock:
-                    self._proc = None
-            if not self._stop.is_set():
-                print("[隧道] 连接已断开，3 秒后自动重连...", flush=True)
-                self._stop.wait(3.0)
-
-    def stop(self) -> None:
-        self._stop.set()
-        with self._lock:
-            proc = self._proc
-        if proc is not None and proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-
-
 def cmd_export(origin: str) -> None:
     from agent.export_dify_workflows import export_dify_workflows, origin_url
     from portable.run import new_machine_key
@@ -177,10 +121,10 @@ def cmd_doctor() -> int:
     print("=" * 64)
     print(f"[Python] {sys.executable} (py310: {'是' if 'py310' in sys.executable.lower() else '否'})")
 
-    env_local = ROOT / ".env.local"
+    config_files = [name for name in (".env", ".env.local") if (ROOT / name).is_file()]
     llm_mode = _env_str("RETINA_LLM_MODE", DEFAULT_LLM_MODE)
     maas_configured = bool(os.environ.get("MAAS_API_KEY", "").strip())
-    print(f"[配置] .env.local: {'已存在' if env_local.is_file() else '未创建（可复制 .env.example 生成）'}")
+    print(f"[配置] 本机配置文件：{', '.join(config_files) if config_files else '未创建，可从 .env.example 复制'}")
     print(f"[配置] RETINA_LLM_MODE={llm_mode} | MAAS_API_KEY: {'已配置' if maas_configured else '未配置'}")
 
     models_ok = True

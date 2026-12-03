@@ -32,6 +32,7 @@ from inference.schemas import FundusResponse
 from inference.visual_report import _comparison, _image_readable, _quality_blocked_info, _report_html
 
 ROOT = Path(__file__).resolve().parents[1]
+CLOUD_DEMO_PHONE = "13800138001"
 PHONE_RE = re.compile(r"(?<!\d)(1[3-9]\d{9})(?!\d)")
 EYE_CN = {"left": "左眼", "right": "右眼"}
 EYE_MEDICAL = {"left": "左眼（OS）", "right": "右眼（OD）"}
@@ -77,10 +78,12 @@ class AgentQueryRequest(BaseModel):
 class PortalChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: Literal["patient", "doctor"]
+    backend: Literal["local", "cloud"] = "local"
     phone: str | None = Field(default=None, max_length=32)
     action: Literal["auto", "bind", "report_or_diagnose", "symptom", "education"] = "auto"
     eye: Literal["left", "right", "auto"] = "auto"
     query: str = Field(default="", max_length=2000)
+    session_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
 
 
 def _utc_now() -> str:
@@ -257,7 +260,8 @@ def _compute_eye_comparison(prev_report: dict[str, Any] | None, curr_screening: 
 class HospitalSystemStore:
     """Thread-safe SQLite hospital patient + PACS image + dual-report store."""
 
-    def __init__(self, root_dir: Path | str | None = None, *, public_origin: str | None = None):
+    def __init__(self, root_dir: Path | str | None = None, *, public_origin: str | None = None,
+                 seed_pending_images: bool = True):
         self._temp_dir: TemporaryDirectory[str] | None = None
         if root_dir is None:
             self._temp_dir = TemporaryDirectory(prefix="retina-his-", ignore_cleanup_errors=True)
@@ -274,7 +278,7 @@ class HospitalSystemStore:
         self._lock = threading.RLock()
         self._conn_obj: sqlite3.Connection | None = None
         self._conn()
-        self._seed_demo_patients()
+        self._seed_demo_patients(include_pending=seed_pending_images)
 
     def _conn(self) -> sqlite3.Connection:
         if self._conn_obj is None:
@@ -359,7 +363,7 @@ class HospitalSystemStore:
         finally:
             decoded.image.close()
 
-    def _seed_demo_patients(self) -> None:
+    def _seed_demo_patients(self, *, include_pending: bool) -> None:
         with self._lock:
             conn = self._conn()
             count = conn.execute("SELECT COUNT(*) FROM his_patients").fetchone()[0]
@@ -430,11 +434,12 @@ class HospitalSystemStore:
             )
 
             # Pending today's left image for 13800138001, right for 13800138002, left for 13800138003
-            for img_id, phone, eye, raw, sha_val, note in (
+            pending = (
                 ("img_seed_138001_l1", "13800138001", "left", norm_bytes, norm_sha, "今日拍片室同步左眼最新复查照（待分析）"),
                 ("img_seed_138002_r1", "13800138002", "right", norm_bytes, norm_sha, "今日体检中心右眼眼底照（待分析）"),
                 ("img_seed_138003_l1", "13800138003", "left", dr_bytes, dr_sha, "今日内分泌科转诊左眼眼底照（待分析）"),
-            ):
+            ) if include_pending else ()
+            for img_id, phone, eye, raw, sha_val, note in pending:
                 rel, sha = _write_seed_jpg(img_id, raw, sha_val)
                 conn.execute(
                     "INSERT INTO his_images (image_id, phone, eye, captured_utc, note, image_relpath, image_sha256, status, latest_report_id) "
@@ -745,7 +750,7 @@ class HospitalSystemStore:
             return None
         return path.read_bytes()
 
-    def build_patient_reply(self, result: dict[str, Any]) -> str:
+    def build_patient_reply(self, result: dict[str, Any], *, include_report_link: bool = True) -> str:
         patient = result["patient"]
         name = patient["name"]
         eye_cn = EYE_CN.get(result.get("eye") or "", "眼睛")
@@ -820,7 +825,10 @@ class HospitalSystemStore:
         comp_text = f"\n\n{comp['patient_note']}" if comp else ""
         safety_note = decision.get("safety_note") if level in {"L3", "L4"} else None
         safety_text = f"\n\n{safety_note}" if safety_note else ""
-        return f"{opener}\n\n{body}{safety_text}{comp_text}\n\n您的个人解读报告在这里（页面支持一键保存 PDF）：\n[打开您的{eye_cn}专属健康报告]({url})"
+        reply = f"{opener}\n\n{body}{safety_text}{comp_text}"
+        if include_report_link:
+            reply += f"\n\n您的个人解读报告在这里（页面支持一键保存 PDF）：\n[打开您的{eye_cn}专属健康报告]({url})"
+        return reply
 
     def build_doctor_reply(self, result: dict[str, Any]) -> str:
         patient = result["patient"]

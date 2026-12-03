@@ -5,6 +5,7 @@ from typing import Any
 
 from inference.clinical_workflow import _coerce_str_list, _detect_urgent_symptoms, _extract_predictions
 from inference.hospital_system import (
+    CLOUD_DEMO_PHONE,
     EYE_CN,
     EYE_MEDICAL,
     HospitalSystemStore,
@@ -15,8 +16,9 @@ from inference.hospital_system import (
 from inference.report_levels import display_report_level, report_level_css
 
 
-def handle_patient_session_query(store: HospitalSystemStore, query: str) -> dict[str, Any]:
-    phone = extract_phone(query) or store.get_active_phone("patient")
+def handle_patient_session_query(store: HospitalSystemStore, query: str, *,
+                                 channel: str = "patient") -> dict[str, Any]:
+    phone = extract_phone(query) or store.get_active_phone(channel)
     if not phone:
         return {
             "ok": True,
@@ -31,7 +33,7 @@ def handle_patient_session_query(store: HospitalSystemStore, query: str) -> dict
             "phone": phone,
             "message": f"抱歉，医院系统里暂时还没有查到手机号 {phone} 的建档记录，您可以先去医院拍片室或通过拍片室系统完成建档同步。",
         }
-    store.set_active_phone("patient", phone)
+    store.set_active_phone(channel, phone)
     p = overview["patient"]
     pending = [EYE_CN.get(e, e) for e in overview["pending_eyes"]]
     pending_tip = f"医院刚刚新同步了您的{'、'.join(pending)}检查照片，如果您想看解读随时告诉我。" if pending else ""
@@ -54,20 +56,27 @@ def handle_patient_session_query(store: HospitalSystemStore, query: str) -> dict
 
 def handle_patient_report_query(store: HospitalSystemStore, query: str, engine: Any) -> dict[str, Any]:
     phone = extract_phone(query) or store.get_active_phone("patient")
+    reply, _ = resolve_patient_report(store, phone=phone, eye=extract_eye(query), engine=engine)
+    if phone and reply.get("bound"):
+        store.set_active_phone("patient", phone)
+    return reply
+
+
+def resolve_patient_report(store: HospitalSystemStore, *, phone: str | None, eye: str | None,
+                           engine: Any, include_report_link: bool = True
+                           ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     if not phone:
         return {
             "ok": True,
             "bound": False,
             "has_image": False,
             "reply": "查报告前，请您先告诉我您建档用的手机号，我这就帮您看一眼医院最新的检查照片。",
-        }
-    store.set_active_phone("patient", phone)
-    eye = extract_eye(query)
+        }, None
     try:
         res = store.analyze_or_fetch_eye(phone=phone, eye=eye, engine=engine)
     except KeyError:
-        return {"ok": False, "bound": False, "reply": f"系统里暂时没有找到 {phone} 的档案记录。"}
-    reply = store.build_patient_reply(res)
+        return {"ok": False, "bound": False, "reply": f"系统里暂时没有找到 {phone} 的档案记录。"}, None
+    reply = store.build_patient_reply(res, include_report_link=include_report_link)
     rep = res.get("report")
     decision = ((rep or {}).get("care_plan") or {}).get("clinical_decision") or {}
     return {
@@ -78,21 +87,22 @@ def handle_patient_report_query(store: HospitalSystemStore, query: str, engine: 
         "eye": res.get("eye"),
         "has_image": res.get("has_image"),
         "has_new_image": res.get("has_new_image"),
-        "patient_report_url": rep["urls"]["patient_report_url"] if rep else None,
+        "patient_report_url": rep["urls"]["patient_report_url"] if rep and include_report_link else None,
         "clinical_level": decision.get("level"),
         "comparison": rep.get("comparison") if rep else None,
         "reply": reply,
-    }
+    }, rep
 
 
-def handle_patient_symptom_query(store: HospitalSystemStore, query: str) -> dict[str, Any]:
-    phone = extract_phone(query) or store.get_active_phone("patient")
+def handle_patient_symptom_query(store: HospitalSystemStore, query: str, *,
+                                 channel: str = "patient") -> dict[str, Any]:
+    phone = extract_phone(query) or store.get_active_phone(channel)
     patient_ctx: dict[str, Any] = {"bound": False}
     eye_summaries: list[str] = []
     if phone:
         overview = store.get_patient_overview(phone)
         if overview is not None:
-            store.set_active_phone("patient", phone)
+            store.set_active_phone(channel, phone)
             p = overview["patient"]
             patient_ctx = {
                 "bound": True,
@@ -253,6 +263,41 @@ def handle_doctor_records_query(store: HospitalSystemStore, query: str) -> dict[
     }
 
 
+def patient_chat_action(req: PortalChatRequest) -> str:
+    query = req.query
+    if _detect_urgent_symptoms(_coerce_str_list(query)):
+        return "symptom"
+    if req.action != "auto":
+        return req.action
+    if any(word in query for word in ("青光眼", "白内障", "飞蚊症怎么", "注意什么", "科普", "怎么发生", "豹纹")):
+        return "education"
+    if any(word in query for word in ("今早", "突然", "黑影", "闪光", "模糊", "疼", "痛", "遮挡", "怎么回事", "咋回事")):
+        return "symptom"
+    if any(word in query for word in ("报告", "情况", "左眼", "右眼", "解读", "结果", "检查", "新照片")):
+        return "report_or_diagnose"
+    return "bind"
+
+
+def _patient_channel(req: PortalChatRequest) -> str:
+    return f"patient:{req.session_id}" if req.session_id else "patient"
+
+
+def patient_portal_report(store: HospitalSystemStore, req: PortalChatRequest, engine: Any, *,
+                          include_report_link: bool = True
+                          ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    channel = _patient_channel(req)
+    phone = extract_phone(req.phone or "") or extract_phone(req.query) or store.get_active_phone(channel)
+    eye = extract_eye(req.query) if req.eye == "auto" else req.eye
+    result, report = resolve_patient_report(store, phone=phone, eye=eye, engine=engine,
+                                            include_report_link=include_report_link)
+    if phone and result.get("bound"):
+        store.set_active_phone(channel, phone)
+    return {
+        "role": "patient", **result,
+        "overview": store.get_patient_overview(phone) if phone and include_report_link else None,
+    }, report
+
+
 def handle_portal_chat(store: HospitalSystemStore, req: PortalChatRequest, engine: Any) -> dict[str, Any]:
     """Unified interactive chat handler backing the /v1/demo patient & doctor dual portal."""
     q = (req.query or "").strip()
@@ -276,20 +321,21 @@ def handle_portal_chat(store: HospitalSystemStore, req: PortalChatRequest, engin
             return {"ok": True, "role": "doctor", **res, "overview": store.get_patient_overview(phone)}
         return {"ok": True, "role": "doctor", **handle_doctor_patient_query(store, f"{phone} {q}")}
 
-    # Patient role
-    if req.action == "bind":
-        return {"ok": True, "role": "patient", **handle_patient_session_query(store, combined_q)}
-    if phone:
-        store.set_active_phone("patient", phone)
-    else:
-        phone = store.get_active_phone("patient")
+    action = patient_chat_action(req)
+    channel = _patient_channel(req)
+    if action == "bind":
+        return {"role": "patient", **handle_patient_session_query(store, combined_q, channel=channel)}
+    if action == "report_or_diagnose":
+        result, _ = patient_portal_report(store, req, engine)
+        return result
 
-    if req.action == "education" or any(k in q for k in ("青光眼", "白内障", "飞蚊症怎么", "注意什么", "科普", "怎么发生", "豹纹")):
+    phone = phone or store.get_active_phone(channel)
+    if action == "education":
         topic_reply = _patient_education_reply(q)
         return {"ok": True, "role": "patient", "phone": phone, "reply": topic_reply}
 
-    if req.action == "symptom" or any(k in q for k in ("今早", "突然", "黑影", "闪光", "模糊", "疼", "痛", "遮挡", "怎么回事", "咋回事")):
-        ctx = handle_patient_symptom_query(store, f"{phone or ''} {q}")
+    if action == "symptom":
+        ctx = handle_patient_symptom_query(store, f"{phone or ''} {q}", channel=channel)
         p = ctx["patient"]
         name_prefix = f"{p['name']}您好，" if p.get("bound") else "您好，"
         history_note = (
@@ -309,12 +355,7 @@ def handle_portal_chat(store: HospitalSystemStore, req: PortalChatRequest, engin
             )
         return {"ok": True, "role": "patient", "phone": phone, "reply": reply, "symptom_context": ctx}
 
-    eye_arg = "" if req.eye == "auto" else ("左眼" if req.eye == "left" else "右眼")
-    if req.action == "report_or_diagnose" or any(k in q for k in ("报告", "情况", "左眼", "右眼", "解读", "结果", "检查", "新照片")):
-        res = handle_patient_report_query(store, f"{phone or ''} {eye_arg} {q}", engine)
-        return {"ok": True, "role": "patient", **res, "overview": store.get_patient_overview(phone) if phone else None}
-
-    return {"ok": True, "role": "patient", **handle_patient_session_query(store, combined_q)}
+    raise ValueError(f"Unsupported portal action: {action}")
 
 
 def _patient_education_reply(query: str) -> str:
@@ -575,9 +616,11 @@ def render_imaging_room_html(*, ready: bool) -> str:
 </html>"""
 
 
-def render_dual_portal_html(*, ready: bool) -> str:
+def render_dual_portal_html(*, ready: bool, cloud_available: bool = False) -> str:
     """Render the unified Patient管家 + Doctor会诊台 portal at /v1/demo."""
     status_pill = "六模型眼底推理引擎在线就绪" if ready else "离线档案浏览模式（推理引擎加载中）"
+    cloud_option = "" if cloud_available else " disabled"
+    cloud_label = "云端演示" if cloud_available else "云端演示（未配置）"
     return f"""<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -616,6 +659,11 @@ def render_dual_portal_html(*, ready: bool) -> str:
   .bubble.agent a{{color:#0284c7;font-weight:700}}
   .composer{{display:flex;gap:8px;margin-top:10px}}
   .composer input{{flex:1}}
+  .chat-mode{{display:flex;align-items:center;gap:10px;margin-bottom:10px}}
+  .chat-mode label{{margin:0;white-space:nowrap}}
+  .chat-mode select{{width:auto}}
+  .mode-note{{color:var(--muted);margin:8px 0;font-size:12.5px}}
+  [hidden]{{display:none!important}}
   .img-list{{font-size:12.5px;margin-top:8px;display:grid;gap:8px}}
   .img-row{{border:1px solid var(--line);border-radius:7px;padding:8px 10px;background:#fafcff;display:flex;justify-content:space-between;align-items:center;gap:8px}}
   .badge{{padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700}}
@@ -648,6 +696,7 @@ def render_dual_portal_html(*, ready: bool) -> str:
   <section>
     <div class="card">
       <h2 id="leftTitle">1. 患者手机号登录（免传图关联档案）</h2>
+      <div id="localPatientControls">
       <div class="chips" id="seedPatients"></div>
       <label for="phoneInput" id="phoneLabel">您的手机号</label>
       <div style="display:flex;gap:8px;">
@@ -661,9 +710,15 @@ def render_dual_portal_html(*, ready: bool) -> str:
         <option value="right">右眼</option>
       </select>
       <div id="patientProfileBox" style="margin-top:12px;font-size:13px;color:#334155;"></div>
+      </div>
+      <div id="cloudPatientControls" hidden>
+        <p>演示档案 <strong>{CLOUD_DEMO_PHONE}</strong></p>
+        <button type="button" class="btn" id="cloudBindBtn">绑定演示档案</button>
+        <p class="mode-note" id="cloudPatientStatus" aria-live="polite">尚未绑定云端演示档案。</p>
+      </div>
     </div>
 
-    <div class="card">
+    <div class="card" id="localImagesCard">
       <h2>2. 院内影像同步状态（来自医院拍片室）</h2>
       <div class="img-list" id="hisImagesBox">暂无记录。</div>
     </div>
@@ -671,6 +726,14 @@ def render_dual_portal_html(*, ready: bool) -> str:
 
   <section class="card">
     <h2 id="chatTitle">视健康·患者端个人眼健康管家对话窗</h2>
+    <div class="chat-mode" id="patientBackendControls">
+      <label for="patientBackend">对话模式</label>
+      <select id="patientBackend">
+        <option value="local">本地</option>
+        <option value="cloud"{cloud_option}>{cloud_label}</option>
+      </select>
+    </div>
+    <p class="mode-note" id="cloudModeNote" hidden>云端使用预置演示档案。查询本机新片、图文报告或咨询症状时请选择本地。</p>
     <div class="chat-box" id="chatBox"></div>
 
     <div class="chips" id="quickChips"></div>
@@ -686,6 +749,13 @@ def render_dual_portal_html(*, ready: bool) -> str:
 (() => {{
   const el = (id) => document.getElementById(id);
   let role = new URLSearchParams(window.location.search).get("role") === "doctor" ? "doctor" : "patient";
+  let patientBackend = "local";
+  let sending = false;
+  const newSessionId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+  const sessionIds = {{local: newSessionId(), cloud: newSessionId()}};
+  const conversations = {{local: [], cloud: [], doctor: []}};
+  const isCloud = () => role === "patient" && patientBackend === "cloud";
+  const conversation = () => conversations[role === "doctor" ? "doctor" : patientBackend];
 
   function esc(s) {{
     return String(s ?? "").replace(/[&<>"']/g, (c) => ({{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}}[c]));
@@ -715,7 +785,8 @@ def render_dual_portal_html(*, ready: bool) -> str:
     const div = document.createElement("div");
     div.className = "bubble " + who;
     const chip = who === "agent" ? levelChip(level, title) : "";
-    div.innerHTML = who === "agent" ? (chip ? chip + "<br>" : "") + linkifyMarkdown(text) : esc(text);
+    div.innerHTML = who === "agent" && !isCloud() ? (chip ? chip + "<br>" : "") + linkifyMarkdown(text) : esc(text);
+    conversation().push(div);
     el("chatBox").appendChild(div);
     el("chatBox").scrollTop = el("chatBox").scrollHeight;
   }}
@@ -730,7 +801,7 @@ def render_dual_portal_html(*, ready: bool) -> str:
       b.type = "button";
       b.className = "chip";
       b.textContent = `${{p.name}} · ${{p.phone}}`;
-      b.onclick = () => {{ el("phoneInput").value = p.phone; bindCurrent(); }};
+      b.onclick = () => {{ if (!sending) {{ el("phoneInput").value = p.phone; bindCurrent(); }} }};
       box.appendChild(b);
     }}
   }}
@@ -764,16 +835,30 @@ def render_dual_portal_html(*, ready: bool) -> str:
 
   function refreshRoleUI() {{
     document.querySelectorAll(".role-btn").forEach((b) => b.classList.toggle("active", b.dataset.role === role));
+    const cloud = isCloud();
+    el("patientBackendControls").hidden = role !== "patient";
+    el("cloudModeNote").hidden = !cloud;
+    el("cloudPatientControls").hidden = !cloud;
+    el("localPatientControls").hidden = cloud;
+    el("localImagesCard").hidden = cloud;
     const chips = el("quickChips");
     chips.innerHTML = "";
-    el("chatBox").innerHTML = "";
+    const chat = el("chatBox");
+    chat.replaceChildren(...conversation());
+    chat.scrollTop = chat.scrollHeight;
+    const newConversation = conversation().length === 0;
     if (role === "patient") {{
-      el("leftTitle").textContent = "1. 患者手机号登录（免传图关联档案）";
+      el("leftTitle").textContent = cloud ? "云端演示档案" : "1. 患者手机号登录（免传图关联档案）";
       el("phoneLabel").textContent = "您的手机号";
       el("chatTitle").textContent = "视健康·患者端个人眼健康管家对话窗";
       el("chatInput").placeholder = "例如：能帮我看下左眼最新的检查情况吗？";
-      addBubble("agent", "您好！请问您今天需要什么帮助呢？无论是眼科问题的答疑解惑、还是病情进展的追踪与解读，我都可以帮您回答！");
-      const presets = [
+      if (newConversation) addBubble("agent", cloud
+        ? "您好！绑定演示档案后，就可以问我左眼或右眼的报告。"
+        : "您好！请问您今天需要什么帮助呢？无论是眼科问题的答疑解惑、还是病情进展的追踪与解读，我都可以帮您回答！");
+      const presets = cloud ? [
+        ["查看左眼报告", "report_or_diagnose", "left", "帮我看左眼最新报告"],
+        ["查看右眼报告", "report_or_diagnose", "right", "帮我看右眼最新报告"],
+      ] : [
         ["帮我看下左眼最新报告（自动测新片+比进展）", "report_or_diagnose", "left", "你能帮我看一下我左眼的最新报告吗？"],
         ["帮我看下右眼检查结果", "report_or_diagnose", "right", "你能帮我解读一下我的右眼当前是什么情况吗？"],
         ["今早起床突然眼前有黑影飘和闪光感", "symptom", "auto", "我今早起床突然觉得眼前有黑影飘，还有点闪光感，这是咋回事呀？"],
@@ -792,7 +877,7 @@ def render_dual_portal_html(*, ready: bool) -> str:
       el("phoneLabel").textContent = "请输入会诊患者手机号";
       el("chatTitle").textContent = "视健康·医生端临床辅助会诊对话窗";
       el("chatInput").placeholder = "例如：请你辅助诊断一下病人左眼的病情";
-      addBubble("agent", "医生您好，请输入需要会诊的患者手机号，系统将自动调取院内拍片室同步影像。");
+      if (newConversation) addBubble("agent", "医生您好，请输入需要会诊的患者手机号，系统将自动调取院内拍片室同步影像。");
       const presets = [
         ["开始会诊当前患者", "bind", "auto", "查询会诊患者档案"],
         ["辅助诊断患者左眼待分析影像", "report_or_diagnose", "left", "请你辅助诊断一下病人左眼的病情"],
@@ -809,27 +894,39 @@ def render_dual_portal_html(*, ready: bool) -> str:
     }}
   }}
 
-  async function bindCurrent() {{
+  function bindCurrent() {{
     const phone = el("phoneInput").value.trim();
     if (!phone) return;
-    const r = await fetch(`/v1/his/patients/${{encodeURIComponent(phone)}}`);
-    if (r.ok) {{
-      renderOverview(await r.json());
+    return sendChat(role === "doctor" ? `会诊患者 ${{phone}}` : `你好，我的手机号是 ${{phone}}`, "bind", el("eyeSelect").value);
+  }}
+
+  function setSending(busy) {{
+    sending = busy;
+    for (const control of document.querySelectorAll(".role-btn, #patientBackend, #sendBtn, #bindBtn, #cloudBindBtn")) {{
+      control.disabled = busy;
     }}
-    await sendChat(role === "doctor" ? `会诊患者 ${{phone}}` : `你好，我的手机号是 ${{phone}}`, "bind", el("eyeSelect").value);
   }}
 
   async function sendChat(text, action = "auto", eyeOverride = null) {{
     const q = (text || "").trim();
-    if (!q) return;
+    if (!q || sending) return;
+    const cloud = isCloud();
+    const backend = cloud ? "cloud" : "local";
+    const phone = cloud ? null : el("phoneInput").value.trim() || null;
     addBubble("user", q);
-    el("sendBtn").disabled = true;
+    setSending(true);
     try {{
+      if (!cloud && action === "bind" && phone) {{
+        const profile = await fetch(`/v1/his/patients/${{encodeURIComponent(phone)}}`);
+        if (profile.ok) renderOverview(await profile.json());
+      }}
       const payload = {{
         role,
-        phone: el("phoneInput").value.trim() || null,
+        backend,
+        session_id: sessionIds[backend],
+        phone,
         action,
-        eye: eyeOverride || el("eyeSelect").value,
+        eye: eyeOverride || (cloud ? "auto" : el("eyeSelect").value),
         query: q,
       }};
       const r = await fetch("/v1/his/portal/chat", {{
@@ -841,13 +938,17 @@ def render_dual_portal_html(*, ready: bool) -> str:
       const isDoctorReport = role === "doctor" && d.role === "doctor" && d.doctor_report_url;
       const reportLevel = isDoctorReport ? d.clinical_level : null;
       addBubble("agent", d.reply || d.message || "已完成处理。", reportLevel, d.clinical_decision?.title);
-      if (d.overview) {{
+      if (cloud && typeof d.bound === "boolean") {{
+        el("cloudPatientStatus").textContent = d.bound ? "已绑定云端演示档案。" : "尚未绑定云端演示档案。";
+      }} else if (!cloud && d.overview) {{
         renderOverview(d.overview);
-      }} else if (d.patient || d.images) {{
+      }} else if (!cloud && (d.patient || d.images)) {{
         renderOverview({{patient: d.patient, images: d.images, reports: d.reports}});
       }}
+    }} catch {{
+      addBubble("agent", "暂时没有收到回复，请稍后再试。");
     }} finally {{
-      el("sendBtn").disabled = false;
+      setSending(false);
     }}
   }}
 
@@ -855,17 +956,23 @@ def render_dual_portal_html(*, ready: bool) -> str:
     b.addEventListener("click", () => {{
       role = b.dataset.role;
       refreshRoleUI();
-      bindCurrent();
+      if (!isCloud()) bindCurrent();
     }});
   }});
   el("bindBtn").addEventListener("click", bindCurrent);
+  el("cloudBindBtn").addEventListener("click", () => sendChat("{CLOUD_DEMO_PHONE}", "bind"));
+  el("patientBackend").addEventListener("change", (event) => {{
+    patientBackend = event.target.value;
+    refreshRoleUI();
+  }});
   el("sendBtn").addEventListener("click", () => {{
+    if (sending) return;
     const v = el("chatInput").value;
     el("chatInput").value = "";
     sendChat(v);
   }});
   el("chatInput").addEventListener("keydown", (e) => {{
-    if (e.key === "Enter") {{
+    if (e.key === "Enter" && !sending) {{
       const v = el("chatInput").value;
       el("chatInput").value = "";
       sendChat(v);

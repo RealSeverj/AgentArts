@@ -1,0 +1,20 @@
+default_agent: retina-patient-demo
+
+agents:
+  retina-patient-demo:
+    base:
+      name: retina-patient-demo
+      entrypoint: agentarts_runtime:app
+      dependency_file: requirements-agentarts.txt
+      platform: linux/arm64
+      language: python3
+      base_image: python:3.10-slim
+    runtime:
+      arch: arm64
+      invoke_config:
+        protocol: HTTP
+        port: 8080
+      network_config:
+        network_mode: PUBLIC
+      identity_configuration:
+        authorizer_type: IAM

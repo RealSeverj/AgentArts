@@ -97,6 +97,40 @@ class HospitalClosedLoopTests(unittest.TestCase):
             self.assertFalse(unavailable.json()["ok"])
             self.assertEqual(client.get(f"{report}/doctor.html").status_code, 200)
 
+    def test_patient_graph_isolates_sessions_and_preserves_report_when_maas_fails(self):
+        explainer = Mock()
+        explainer.explain_patient.return_value = "带上这份报告，医生可以结合以前的记录一起看。"
+        settings = Settings(api_key=KEY, hospital_root=self.root / "hospital")
+        app = create_app(settings, engine=self.engine, report_explainer=explainer)
+        with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
+            route = "/v1/his/portal/chat"
+            main = {"role": "patient", "session_id": "patient-a"}
+            bind = client.post(route, json={**main, "action": "bind", "phone": "13800138001"})
+            self.assertTrue(bind.json()["bound"])
+            query = {"action": "report_or_diagnose", "eye": "right", "query": "请帮我看报告"}
+            other = client.post(route, json={**main, **query, "session_id": "patient-b"}).json()
+            self.assertFalse(other["bound"])
+            explainer.explain_patient.assert_not_called()
+
+            urgent = client.post(route, json={
+                **main, **query, "query": "想看报告，今天突然出现闪光和黑影遮挡",
+            }).json()
+            self.assertTrue(urgent["symptom_context"]["urgent_detected"])
+            self.assertIn("急诊", urgent["reply"])
+            explainer.explain_patient.assert_not_called()
+
+            available = client.post(route, json={**main, **query}).json()
+            self.assertEqual(available["report_explanation_status"], "generated")
+            self.assertIn(explainer.explain_patient.return_value, available["reply"])
+            self.assertEqual(explainer.explain_patient.call_args.args[0]["level"], available["clinical_level"])
+
+            explainer.explain_patient.side_effect = LocalExplanationUnavailable()
+            fallback = client.post(route, json={**main, **query}).json()
+            self.assertEqual(fallback["report_explanation_status"], "unavailable")
+            self.assertEqual(fallback["patient_report_url"], available["patient_report_url"])
+            self.assertNotIn(explainer.explain_patient.return_value, fallback["reply"])
+            self.assertEqual(client.get(urlsplit(fallback["patient_report_url"]).path).status_code, 200)
+
     def test_imaging_room_doctor_diagnosis_and_patient_friendly_loop(self):
         with self.make_client() as client, patch("inference.visual_report._predict_masks", side_effect=_lesion_masks):
             # 1. Imaging Room UI
@@ -276,6 +310,9 @@ class HospitalClosedLoopTests(unittest.TestCase):
     def test_load_local_env_respects_existing_environment(self):
         import run as root_run
 
+        (self.root / ".env").write_text(
+            "RETINA_LLM_MODE=none\nMAAS_API_KEY=\nRETINA_PORT=8111\n", encoding="utf-8",
+        )
         (self.root / ".env.local").write_text(
             "# comment line\n"
             "RETINA_LLM_MODE='maas'\n"
@@ -287,7 +324,7 @@ class HospitalClosedLoopTests(unittest.TestCase):
             os.environ.pop("RETINA_LLM_MODE", None)
             os.environ.pop("RETINA_PORT", None)
             loaded = root_run._load_local_env(self.root)
-            self.assertEqual([p.name for p in loaded], [".env.local"])
+            self.assertEqual([p.name for p in loaded], [".env", ".env.local"])
             self.assertEqual(os.environ["RETINA_LLM_MODE"], "maas")
             self.assertEqual(os.environ["MAAS_API_KEY"], "from-shell")
             self.assertEqual(os.environ["RETINA_PORT"], "8123")

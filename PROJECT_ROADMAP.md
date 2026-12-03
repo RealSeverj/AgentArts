@@ -146,14 +146,14 @@
 
 ## 六、目录结构规范（精简后）
 
-- `inference/`：FastAPI 服务、六模型引擎、四类病灶分割、SQLite 临床工作流、动态 A4 PDF 报告与集成 Web 演示工作台（`/v1/demo`）。
-- `portable/`：一键启动入口 (`portable/run.py`) 与便携模型注册表 (`portable/models.json`)。
-- `agent/`：华为云 AgentArts OpenAPI 契约、`prepare_agent.py` 构建器、`export_dify_workflows.py`、`dify_workflows/`（6 套标准化 Dify Workflow DSL）与 `A0~A4` 多智能体提示词。
-- `knowledge_base/`：导入华为云知识库的 4 份结构化医学与科普文档。
-- `configs/`、`02_模型训练与评估/`、`cloud_upload/`、`training/`、`scripts/`（仅保留 6 个核心运行时与基础设施文件）：模型推理与校验锁依赖。
+- `inference/` 包含 FastAPI、共享患者端 LangGraph、六模型引擎、四类病灶分割、SQLite 临床工作流、动态 A4 报告和 Web 门户。
+- `portable/` 包含便携启动和模型注册表，以及供固定域名联调使用的可选 SSH 反向隧道。
+- `agent/runtime/` 包含华为云 AgentArts 高代码 SDK 入口和其安装依赖。
+- `agent/` 保留原有 OpenAPI 契约、JSONL 构建脚本、8 套 Dify 工作流和 `A0~A4` 提示词。
+- `knowledge_base/` 包含 5 份结构化医学与科普文档。
+- `configs/`、`02_模型训练与评估/`、`cloud_upload/`、`training/` 和 `scripts/` 提供推理、训练及权重校验所需资产。
 - `tests/`：核心推理、临床工作流、API、病灶分割与可视化报告自动化测试集。
 - `examples/`：演示用典型样例眼底图片。
-- `_archive/`：统一归档的历史云端训练脚本、旧部署脚本、数据集下载脚本、离线评估报告及原设计方案 PDF。
 
 ---
 
@@ -165,7 +165,7 @@
 3. **患者端免传图报告解读与跨期对比（`视健康-患者端管家` / `/v1/demo` 患者视角）**：患者无需上传照片，直接询问“能帮我看下左眼最新报告吗”，系统自动检出院内新片完成推理与既往基线对比，用温和亲切口语给出结论、复查建议与患者通俗版 PDF 解读单（`/v1/his/reports/{id}/patient.html`）。
 4. **患者端个体化症状问诊与日常科普**：咨询“今早突然眼前有黑影飘和闪光感”，自动关联本人糖尿病史与既往眼底底子优先触发急诊提醒；咨询“青光眼是怎么发生的、平时注意什么”输出生活化比喻科普与权威资源推荐。
 
-## 八、当前整体进展与启动方式（截至 2026-11-24）
+## 八、当前整体进展与启动方式（截至 2026-12-01）
 
 ### 8.1 已完成能力盘点
 1. **视觉模型推理基座**：六个专病与多标签模型（图像质控、糖网 0~4 级分期、五标签异常、视盘视杯分割、十一标签集成、青光眼筛选）+ 四类病灶分割（MA/HE/EX/SE）已在 `conda py310` GPU 环境稳定封装与校验锁定。
@@ -175,7 +175,9 @@
    - 医患双端一体化演示门户：`/v1/demo`（及 `/v1/portal`）。
 4. **华为云 AgentArts 双应用工作流资产 (`agent/export_dify_workflows.py`)**：按“方式 1”拆分为 **`视健康-患者端管家`**（`P00/P10/P20/P30`）与 **`视健康-医生端辅助诊断`**（`D00/D10/D20`）+ 通用 `W90`；全部采用 **Dify `0.6.0` 单一必选入参 `query`**，彻底消除多槽位参数提取器失败问题。
 5. **医学与科普知识库 (`knowledge_base/`)**：共 5 份结构化知识文档（含患者亲切通俗科普文档 `05_常见眼病日常科普问答_患者亲切版.md`）。
+6. **本地高代码与云端患者演示**通过同一个患者端 LangGraph 共享编排。FastAPI 路径处理本机真实推理与查询，AgentArts Runtime 路径读取预置演示档案并调用 MaaS，云端两轮验收已跑通。
 
 ### 8.2 一键启动与后续待办
-- **根目录一键启动**：`python run.py` 启动本机推理及双端门户。公网联调时运行 `python run.py up --origin https://retina.example.com --ssh-host retina-server`，并替换为实际 HTTPS 地址与 SSH 主机别名。按 `Ctrl+C` 停止服务。
-- **后续控制台联调待办**：在华为云 AgentArts 平台完成 5 份知识库上传、导入 `agent/agent_ready_local/dify_workflows/` 下的 `.yml` 工作流并装配两个多智能体应用；如有需要可在 `P30` 中接入华为市场眼科视频搜索 MCP。
+- **本地闭环**使用 `python run.py` 启动本机推理、医患双端门户和拍片室。
+- **高代码 Runtime**使用 `agentarts dev` 本机验证 SDK 协议，再通过 ARM64 镜像发布到华为云。
+- **原有低代码工作流**使用 `python run.py export --origin <HTTPS 地址>` 生成联调工作流。若沿用固定 HTTPS 地址，仍可使用 `python run.py up` 建立旧式反向隧道。
