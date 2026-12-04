@@ -1,4 +1,4 @@
-"""Server-side caller for the deployed AgentArts patient demo."""
+"""Server-side caller for the deployed AgentArts clinical multi-agent runtime."""
 from __future__ import annotations
 
 import csv
@@ -9,26 +9,12 @@ import re
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
-from inference.hospital_system import CLOUD_DEMO_PHONE, EYE_CN, PortalChatRequest, extract_eye, extract_phone
+from inference.hospital_system import PortalChatRequest
 from inference.local_llm import _http_json
-from inference.portal_pages import patient_chat_action
 
 
 class CloudChatUnavailable(RuntimeError):
-    """AgentArts could not return a valid demo reply."""
-
-
-def _demo_message(request: PortalChatRequest) -> str:
-    action = patient_chat_action(request)
-    if action == "bind":
-        phone = extract_phone(request.query) or extract_phone(request.phone or "")
-        if phone == CLOUD_DEMO_PHONE:
-            return CLOUD_DEMO_PHONE
-        raise ValueError("请点击“绑定演示档案”，或输入页面上的演示号码。")
-    if action == "report_or_diagnose":
-        eye = extract_eye(request.query) if request.eye == "auto" else request.eye
-        return f"帮我看{EYE_CN.get(eye, '')}最新报告"
-    raise ValueError("云端演示支持绑定演示档案和查询报告。症状咨询和日常科普请切换到本地。")
+    """AgentArts could not return a valid reply."""
 
 
 class AgentArtsPortalClient:
@@ -74,10 +60,25 @@ class AgentArtsPortalClient:
 
         return cls(endpoint, runtime, sign)
 
-    def chat(self, request: PortalChatRequest) -> dict[str, Any]:
+    def chat(
+        self,
+        request: PortalChatRequest,
+        *,
+        sanitized_message: str | None = None,
+        context: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         if not request.session_id:
-            raise ValueError("云端演示需要会话编号，请刷新页面后再试。")
-        message = _demo_message(request)
+            raise ValueError("云端智能体需要会话编号，请刷新页面后再试。")
+
+        payload: dict[str, Any] = {
+            "message": (sanitized_message if sanitized_message is not None else request.query),
+            "role": request.role,
+            "action": request.action,
+            "eye": request.eye,
+        }
+        if context is not None:
+            payload["context"] = context
+
         headers = {
             "host": self.host,
             "Content-Type": "application/json",
@@ -87,21 +88,36 @@ class AgentArtsPortalClient:
         try:
             signed = self.sign(method="POST", path=self.path, query_params={}, headers=headers)
             status, result = _http_json(
-                HTTPSConnection(self.host, timeout=25), "POST", self.path,
-                payload={"message": message}, headers=signed,
+                HTTPSConnection(self.host, timeout=35),
+                "POST",
+                self.path,
+                payload=payload,
+                headers=signed,
             )
         except (OSError, HTTPException, ValueError, RecursionError) as error:
-            raise CloudChatUnavailable("暂时连不上云端演示，请稍后再试。") from error
+            raise CloudChatUnavailable("暂时连不上华为云 AgentArts 服务，请稍后重试或切换本地模式。") from error
+
         reply = result.get("reply") or result.get("message")
-        if status != 200 or result.get("demo") is not True or not isinstance(reply, str) or not reply.strip():
-            raise CloudChatUnavailable("云端演示暂未返回有效结果，请稍后再试。")
+        if status != 200 or not isinstance(reply, str) or not reply.strip():
+            raise CloudChatUnavailable("华为云 AgentArts 暂未返回有效结果，请稍后再试。")
+
         return {
             "ok": result.get("ok") is True,
-            "role": "patient",
+            "role": request.role,
             "backend": "cloud",
+            "mode": result.get("mode") or ("bridged" if context is not None else "demo"),
+            "intent": result.get("intent"),
             "reply": reply,
             "bound": result.get("bound"),
             "eye": result.get("eye"),
             "clinical_level": result.get("clinical_level"),
+            "clinical_decision": result.get("clinical_decision"),
+            "comparison": result.get("comparison"),
+            "agent_trace": result.get("agent_trace") or [],
+            "citations": result.get("citations") or [],
+            "urgent_detected": bool(result.get("urgent_detected")),
+            "urgent_hits": result.get("urgent_hits") or [],
+            "symptom_context": result.get("symptom_context"),
+            "llm_status": result.get("llm_status") or "not_needed",
             "report_explanation_status": result.get("report_explanation_status"),
         }

@@ -10,6 +10,7 @@ RUN --mount=from=ghcr.io/astral-sh/uv:0.13.10,source=/uv,target=/bin/uv \
 COPY agentarts_runtime.py ./
 COPY agent/runtime/ agent/runtime/
 COPY inference/ inference/
+COPY knowledge_base/ knowledge_base/
 COPY examples/ examples/
 COPY inference_runtime/local_gpu/retina_public_sample_proxy.jpg inference_runtime/local_gpu/
 EXPOSE 8080

@@ -4,6 +4,7 @@ Usage:
     python run.py           # Start the local API and hospital portal (127.0.0.1:8000)
     python run.py doctor    # Check Python env, model weights, demo samples and LLM config
     python run.py test      # Run the unit test suite
+    python run.py deploy    # Build ARM64 image, push to Huawei SWR, update AgentArts and verify
     python run.py export --origin https://your-tunnel-url.trycloudflare.com
     python run.py up        # Start local API and the legacy fixed HTTPS relay
 """
@@ -170,6 +171,21 @@ def cmd_test() -> int:
     return res.returncode
 
 
+def cmd_deploy(*, agent_name: str | None = None, tag: str | None = None,
+               swr_org: str | None = None, swr_repo: str | None = None, verify: bool = True) -> int:
+    sys.path.insert(0, str(ROOT))
+    from portable.cloud_deploy import deploy_to_agentarts
+
+    return deploy_to_agentarts(
+        ROOT,
+        agent_name=agent_name,
+        tag=tag,
+        swr_org=swr_org,
+        swr_repo=swr_repo,
+        verify=verify,
+    )
+
+
 def cmd_serve(*, with_tunnel: bool, public_origin: str, ssh_host: str, host: str, port: int, remote_port: int,
               device: str, llm_mode: str = "auto", maas_llm: bool = False) -> None:
     sys.path.insert(0, str(ROOT))
@@ -242,6 +258,13 @@ def build_parser() -> argparse.ArgumentParser:
     exp = sub.add_parser("export", help="刷新导出 AgentArts 工作流包")
     exp.add_argument("--origin", default=origin_default)
 
+    dep = sub.add_parser("deploy", help="构建 ARM64 镜像并一键部署更新至华为云 AgentArts")
+    dep.add_argument("--agent", default=None, help="目标 Runtime 名称（默认读取 .agentarts_config.yaml）")
+    dep.add_argument("--tag", default=None, help="镜像 Tag（默认使用 UTC 时间戳确保刷新）")
+    dep.add_argument("--swr-org", default=None, help="覆盖 SWR 组织名")
+    dep.add_argument("--swr-repo", default=None, help="覆盖 SWR 仓库名")
+    dep.add_argument("--no-verify", action="store_true", help="部署完成后跳过自动云端冒烟测试")
+
     sub.add_parser("doctor", help="检查本地运行环境、模型权重、演示样片与配置")
     sub.add_parser("test", help="运行全部单元测试")
     return parser
@@ -258,6 +281,14 @@ def main() -> int:
         return cmd_doctor()
     if cmd == "test":
         return cmd_test()
+    if cmd == "deploy":
+        return cmd_deploy(
+            agent_name=args.agent,
+            tag=args.tag,
+            swr_org=args.swr_org,
+            swr_repo=args.swr_repo,
+            verify=not args.no_verify,
+        )
     if cmd == "export":
         cmd_export(getattr(args, "origin", _env_str("RETINA_PUBLIC_ORIGIN", DEFAULT_PUBLIC_ORIGIN)))
         return 0

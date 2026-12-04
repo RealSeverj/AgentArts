@@ -175,7 +175,7 @@
    - 医患双端一体化演示门户：`/v1/demo`（及 `/v1/portal`）。
 4. **华为云 AgentArts 双应用工作流资产 (`agent/export_dify_workflows.py`)**：按“方式 1”拆分为 **`视健康-患者端管家`**（`P00/P10/P20/P30`）与 **`视健康-医生端辅助诊断`**（`D00/D10/D20`）+ 通用 `W90`；全部采用 **Dify `0.6.0` 单一必选入参 `query`**，彻底消除多槽位参数提取器失败问题。
 5. **医学与科普知识库 (`knowledge_base/`)**：共 5 份结构化知识文档（含患者亲切通俗科普文档 `05_常见眼病日常科普问答_患者亲切版.md`）。
-6. **本地高代码与云端患者演示**通过同一个患者端 LangGraph 共享编排。FastAPI 路径处理本机真实推理与查询，AgentArts Runtime 路径读取预置演示档案并调用 MaaS，云端两轮验收已跑通。
+6. **本地脱敏桥接 + 云端双端多智能体大脑 + Material You Vue 前端**：通过共享的四阶段 LangGraph（[clinical_agent_graph.py](inference/clinical_agent_graph.py)）与容器内知识库检索（[knowledge_retriever.py](inference/knowledge_retriever.py)）统一承接患者端与医生端全部对话；本地 FastAPI（[cloud_bridge.py](inference/cloud_bridge.py)）完成 SQLite 查询、本地 GPU 推理与严格脱敏后调用云端 AgentArts Runtime，再合并本地 A4 报告返回；`frontend/` 提供基于 Vue 3 + Vite + Tailwind CSS（暖米白/杏色 + 鼠尾草绿 Material You 风格）的统一工作台，支持多智能体轨迹与 `[SRC_*]` 知识溯源展示。
 
 ### 8.2 一键启动与后续待办
 - **本地闭环**使用 `python run.py` 启动本机推理、医患双端门户和拍片室。

@@ -75,6 +75,15 @@ _UNSUPPORTED_CLAIM = re.compile(
     r"|(?:不存在|没有|未提示|未见|未发现|不支持|无)(?:明确的?|明显的?)*"
     r"(?:低估风险|青光眼(?:相关)?风险|视盘水肿|视盘凹陷|视盘苍白|视网膜静脉阻塞|黄斑变性)"
 )
+_AGENT_FORBIDDEN = re.compile(
+    r"已经确诊为|可以确诊为|开具处方|口服\s*\d|滴眼液\s*\d|注射\s*\d"
+    r"|停用降糖药|停用降压药|不必去急诊|无需去急诊"
+)
+_EMOJI_RE = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+
+
+def strip_emoji(text: str) -> str:
+    return _EMOJI_RE.sub("", text or "").strip()
 
 
 class LocalExplanationUnavailable(RuntimeError):
@@ -435,3 +444,90 @@ class MaaSReportExplainer:
             reply = self._request_analysis(_analysis_payload(lead, focused, primary_id, repair=True), timeout=15)
             analysis = _verified_analysis(reply, focused, primary_id)
         return {"model": MAAS_MODEL, "explanation": analysis, "analysis": analysis, "analysis_mode": "generated"}
+
+    def generate_agent_reply(
+        self,
+        *,
+        role: str,
+        intent: str,
+        user_query: str,
+        clinical_context: dict | None = None,
+        knowledge_entries: list[dict] | None = None,
+        base_reply: str = "",
+    ) -> str:
+        """Generate a role-aligned, knowledge-grounded reply for the clinical multi-agent graph."""
+        if not self.is_available():
+            raise LocalExplanationUnavailable("华为云 MaaS 未配置密钥。")
+
+        common_rules = (
+            "严禁使用任何 emoji 表情符号。"
+            "严禁擅自下确诊结论，严禁开具具体药物剂量、注射或手术治疗方案，严禁改写已有分期、L0至L4转诊级别或复查时限。"
+            "仅根据提供的结构化上下文与知识库参考条款作答，不要编造未提供的数值。"
+        )
+        if role == "doctor":
+            if intent == "report_analysis":
+                sys_prompt = (
+                    f"你是三甲眼科AI临床辅助复核助手。{common_rules}"
+                    "请基于已给出的脱敏筛查证据与知识库条款，用临床严谨、精炼的语言写出 2 至 4 句“临床复核关注点与鉴别检查提示”，"
+                    "不要重复报告头部的分期或转诊级别，如有匹配条款可自然附上对应编号如 [SRC_DR_GUIDELINE_2024]。"
+                )
+            else:
+                sys_prompt = (
+                    f"你是眼科临床辅助循证问答助手，面向接诊医生提供规范答疑。{common_rules}"
+                    "回答需条理清晰、术语准确，结合知识库条款并注明参考编号（例如 [SRC_DICT_LS]）。"
+                )
+        else:
+            if intent == "report_analysis":
+                sys_prompt = (
+                    f"你是温暖耐心的个人眼健康管家。{common_rules}"
+                    "主报告已告知检查结果、科室和复查时间，请你用通俗、安抚、家人般口语写出 2 至 3 句贴心补充说明"
+                    "（如结合患者慢病史的生活护眼提醒、或去医院复查时可以携带和准备的小建议），不要重复前面的主结论。"
+                )
+            elif intent == "symptom_care":
+                sys_prompt = (
+                    f"你是温暖可靠、安全第一的个人眼健康管家。{common_rules}"
+                    "请结合患者的脱敏慢病史、既往眼底记录和知识库依据，用温和亲切、条理清晰的中文回应患者的眼部不适咨询，"
+                    "明确提醒需要注意的警示信号、建议检查方向及就医前注意事项；若上下文提示已触发急症预警，务必保持“立即眼科急诊排查”口径不可弱化。"
+                )
+            else:
+                sys_prompt = (
+                    f"你是温暖亲切、善于用生活比喻科普的个人眼健康管家。{common_rules}"
+                    "请结合提供的知识库条款和患者脱敏背景，用通俗易懂、消除过度焦虑的语言解答眼病科普或体检报告名词问题，"
+                    "给出 2 至 4 条可落地的日常护眼建议，并在文末自然注明参考条款编号（如 [SRC_POP_GLAUCOMA]）。"
+                )
+
+        user_payload = {
+            "用户提问": user_query,
+            "脱敏临床上下文": clinical_context or {},
+            "知识库参考": [
+                {"code": item.get("code"), "title": item.get("title"), "excerpt": item.get("excerpt")}
+                for item in (knowledge_entries or [])
+            ],
+            "确定性主干摘要": base_reply[:600] if base_reply else "",
+        }
+        payload = {
+            "model": MAAS_MODEL,
+            "stream": False,
+            "temperature": 0.2,
+            "max_tokens": 480,
+            "thinking": {"type": "disabled"},
+            "messages": [
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+            ],
+        }
+        reply = self._request_analysis(payload, timeout=25)
+        try:
+            choice = reply["choices"][0]
+            if choice.get("finish_reason") not in {"stop", "length"}:
+                raise ValueError
+            text = choice["message"]["content"]
+            if not isinstance(text, str):
+                raise ValueError
+        except (KeyError, IndexError, TypeError, ValueError) as error:
+            raise LocalExplanationUnavailable("华为云 MaaS 返回内容格式无效。") from error
+
+        cleaned = strip_emoji(text)
+        if not 12 <= len(cleaned) <= 1600 or _AGENT_FORBIDDEN.search(cleaned):
+            raise LocalExplanationUnavailable("华为云 MaaS 返回内容未通过安全边界校验。")
+        return cleaned

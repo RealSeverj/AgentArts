@@ -1,4 +1,5 @@
-"""Verify patient portal routing and the minimal AgentArts demo request."""
+"""Verify local-to-cloud sanitized bridge, dual-role routing, and AgentArts client behavior."""
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -10,6 +11,15 @@ from inference.agentarts_client import AgentArtsPortalClient
 from inference.app import create_app
 from inference.hospital_system import CLOUD_DEMO_PHONE
 from inference.settings import Settings
+from inference.visual_report import LESIONS
+from PIL import Image
+from tests.test_clinical_workflow import SequencedEngine
+
+
+def _dummy_masks(image: Image.Image) -> dict:
+    masks = {code: Image.new("L", image.size) for code in LESIONS}
+    masks["HE"].paste(255, (10, 10, 24, 24))
+    return {"masks": masks, "source_label": "测试病灶定位"}
 
 
 class AgentArtsPortalTests(unittest.TestCase):
@@ -17,65 +27,125 @@ class AgentArtsPortalTests(unittest.TestCase):
         storage = TemporaryDirectory()
         self.addCleanup(storage.cleanup)
         cloud = AgentArtsPortalClient(
-            "https://test.cn-southwest-2.huaweicloud-agentarts.com", "example-agent",
+            "https://test.cn-southwest-2.huaweicloud-agentarts.com",
+            "example-agent",
             lambda **request: request["headers"],
         )
-        settings = Settings(hospital_root=Path(storage.name) / "hospital")
-        app = create_app(settings, cloud_chat=cloud)
+        settings = Settings(api_key="test-agentarts-portal-secret-key-32bytes", hospital_root=Path(storage.name) / "hospital")
+        app = create_app(settings, engine=SequencedEngine(), cloud_chat=cloud)
         self.client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
         self.path = "/v1/his/portal/chat"
         self.body = {"role": "patient", "backend": "cloud", "session_id": "test-cloud"}
 
-    def test_cloud_bind_and_report_only_send_demo_commands(self):
+    def test_cloud_bridge_strips_pii_and_merges_local_reports_for_both_roles(self):
         cloud_responses = [
-            (200, {"ok": True, "demo": True, "bound": True, "message": "已绑定演示档案。"}),
-            (200, {"ok": True, "demo": True, "bound": True, "eye": "left",
-                   "reply": "云端报告解读。", "report_explanation_status": "generated"}),
+            (200, {
+                "ok": True, "mode": "bridged", "demo": False, "bound": True,
+                "intent": "overview_bind",
+                "reply": "我是您的个人眼健康管家，已经帮您核对好健康档案。",
+                "agent_trace": [{"agent": "A1 · 导诊与急症守门", "status": "done", "summary": "ok"}],
+                "citations": [{"code": "SRC_EDU_CHRONIC_CARE", "title": "慢病护眼", "doc": "04.md"}],
+                "urgent_detected": False,
+                "llm_status": "not_needed",
+            }),
+            (200, {
+                "ok": True, "mode": "bridged", "demo": False, "bound": True, "eye": "left",
+                "intent": "report_analysis",
+                "reply": "这次帮您看了左眼，整体需要关注。",
+                "agent_trace": [{"agent": "A2 · 报告与证据解读", "status": "done", "summary": "done"}],
+                "citations": [{"code": "SRC_DR_GUIDELINE_2024", "title": "糖网指南", "doc": "02.md"}],
+                "urgent_detected": False,
+                "llm_status": "generated",
+                "report_explanation_status": "generated",
+            }),
+            (200, {
+                "ok": True, "mode": "bridged", "demo": False, "bound": True, "eye": "left",
+                "intent": "report_analysis",
+                "reply": "已为您调阅最新归档临床辅助报告 — 左眼（OS）。",
+                "agent_trace": [{"agent": "A2 · 报告与证据解读", "status": "done", "summary": "doctor"}],
+                "citations": [{"code": "SRC_DR_GUIDELINE_2024", "title": "糖网指南", "doc": "02.md"}],
+                "urgent_detected": False,
+                "llm_status": "generated",
+            }),
         ]
-        with self.client as client, patch("inference.agentarts_client._http_json", side_effect=cloud_responses) as send:
-            portal = client.get("/v1/demo").text
-            self.assertIn('<option value="local">本地</option>', portal)
-            self.assertIn('<option value="cloud">云端演示</option>', portal)
-            bound = client.post(self.path, json={
-                **self.body, "action": "bind", "query": f"测试姓名 {CLOUD_DEMO_PHONE}",
-            })
+        with self.client as client, patch("inference.agentarts_client._http_json", side_effect=cloud_responses) as send, patch("inference.visual_report._predict_masks", side_effect=_dummy_masks):
+            cfg = client.get("/v1/his/portal/config", headers={"Origin": "http://127.0.0.1:5173"})
+            self.assertEqual(cfg.status_code, 200)
+            self.assertTrue(cfg.json()["cloud_available"])
+            self.assertEqual(cfg.json()["default_backend"], "cloud")
+            root_page = client.get("/")
+            if root_page.status_code == 200:
+                self.assertIn('<div id="app"></div>', root_page.text)
+
+            bound = client.post(
+                self.path,
+                json={**self.body, "action": "bind", "query": f"张建国 {CLOUD_DEMO_PHONE}"},
+            )
             self.assertEqual(bound.status_code, 200)
-            self.assertTrue(bound.json()["bound"])
-            report = client.post(self.path, json={
-                **self.body, "action": "report_or_diagnose", "eye": "left",
-                "phone": "13900139010", "query": "请查看报告。测试姓名和病史。",
-            })
+            b_json = bound.json()
+            self.assertTrue(b_json["bound"])
+            self.assertEqual(b_json["backend"], "cloud")
+            self.assertIn("张建国", b_json["reply"])
+            self.assertIsNotNone(b_json["overview"])
+
+            report = client.post(
+                self.path,
+                json={
+                    **self.body,
+                    "action": "report_or_diagnose",
+                    "eye": "left",
+                    "phone": CLOUD_DEMO_PHONE,
+                    "query": "张建国想看左眼最新报告",
+                },
+            )
             self.assertEqual(report.status_code, 200)
-            self.assertEqual(report.json()["report_explanation_status"], "generated")
-            self.assertEqual(report.json()["backend"], "cloud")
-            self.assertNotIn("overview", report.json())
-            self.assertNotIn("patient_report_url", report.json())
-            self.assertEqual(
-                [call.kwargs["payload"] for call in send.call_args_list],
-                [{"message": CLOUD_DEMO_PHONE}, {"message": "帮我看左眼最新报告"}],
+            r_json = report.json()
+            self.assertEqual(r_json["report_explanation_status"], "generated")
+            self.assertEqual(r_json["backend"], "cloud")
+            self.assertTrue(r_json["patient_report_url"])
+            self.assertIn(r_json["patient_report_url"], r_json["reply"])
+            self.assertTrue(r_json["citations"])
+            self.assertTrue(r_json["agent_trace"])
+
+            doctor = client.post(
+                self.path,
+                json={
+                    "role": "doctor",
+                    "backend": "cloud",
+                    "session_id": "test-doc",
+                    "phone": CLOUD_DEMO_PHONE,
+                    "action": "report_or_diagnose",
+                    "eye": "left",
+                    "query": f"请辅助分析张建国（{CLOUD_DEMO_PHONE}）左眼结果",
+                },
+                headers={"Origin": "http://localhost:5173"},
             )
-            self.assertEqual(
-                [call.kwargs["headers"]["x-hw-agentarts-session-id"] for call in send.call_args_list],
-                ["test-cloud", "test-cloud"],
-            )
-            local = client.post(self.path, json={"role": "patient", "action": "bind", "session_id": "test-local"})
-            self.assertFalse(local.json()["bound"])
-            self.assertEqual(send.call_count, 2)
+            self.assertEqual(doctor.status_code, 200)
+            d_json = doctor.json()
+            self.assertEqual(d_json["role"], "doctor")
+            self.assertEqual(d_json["backend"], "cloud")
+            self.assertIn("张建国", d_json["reply"])
+            self.assertTrue(d_json["doctor_report_url"])
+            self.assertIn(d_json["doctor_report_url"], d_json["reply"])
+
+            # Verify zero PII leaked in any outbound cloud payload
+            for call in send.call_args_list:
+                serialized = json.dumps(call.kwargs["payload"], ensure_ascii=False)
+                self.assertNotIn("张建国", serialized)
+                self.assertNotIn(CLOUD_DEMO_PHONE, serialized)
+                self.assertNotIn("http://", serialized)
+                self.assertIn("context", call.kwargs["payload"])
 
     def test_cloud_denies_nonlocal_requests_and_reports_upstream_failure(self):
         with self.client as client, patch("inference.agentarts_client._http_json", return_value=(503, {})) as send:
             bind = {**self.body, "action": "bind", "query": CLOUD_DEMO_PHONE}
             denied = client.post(self.path, json=bind, headers={"Origin": "https://example.com"})
             self.assertEqual(denied.status_code, 503)
-            invalid = client.post(self.path, json={**bind, "query": "13900139010"})
-            self.assertEqual(invalid.status_code, 422)
-            doctor = client.post(self.path, json={**bind, "role": "doctor"})
-            self.assertEqual(doctor.status_code, 422)
             send.assert_not_called()
 
             unavailable = client.post(self.path, json=bind)
             self.assertEqual(unavailable.status_code, 502)
-            self.assertIn("云端演示", unavailable.json()["reply"])
+            self.assertIn("AgentArts", unavailable.json()["reply"])
             send.assert_called_once()
 
 

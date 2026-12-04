@@ -19,10 +19,24 @@ python run.py
 
 启动后直接访问以下本机入口（已内置 3 位预置演示患者档案，可直接体验）：
 
-- **本机患者端**：[http://127.0.0.1:8000/v1/demo](http://127.0.0.1:8000/v1/demo)
-- **本机医生端**：[http://127.0.0.1:8000/v1/demo?role=doctor](http://127.0.0.1:8000/v1/demo?role=doctor)
-- **本机拍片室模拟端**：[http://127.0.0.1:8000/v1/imaging_room](http://127.0.0.1:8000/v1/imaging_room)
+- **新版 Vue + Material You 工作台（构建后自动托管）**：`http://127.0.0.1:8000/`
+- **经典本机患者端 / 医生端**：[http://127.0.0.1:8000/v1/demo](http://127.0.0.1:8000/v1/demo) 与 [http://127.0.0.1:8000/v1/demo?role=doctor](http://127.0.0.1:8000/v1/demo?role=doctor)
+- **经典本机拍片室模拟端**：[http://127.0.0.1:8000/v1/imaging_room](http://127.0.0.1:8000/v1/imaging_room)
 - **服务健康检查**：`http://127.0.0.1:8000/healthz` 与 `http://127.0.0.1:8000/readyz`
+
+### Vue 3 + Vite + Tailwind CSS 前端工作台（`frontend/`）
+
+前端位于 `frontend/` 目录，采用暖米白/杏色与鼠尾草绿的 Material You 风格，集成患者管家、医生会诊台、医院拍片室、多智能体轨迹与知识溯源展示、以及 A4 报告预览：
+
+```powershell
+# 开发热更新模式（需同时运行 python run.py）
+cd frontend
+npm install
+npm run dev      # 访问 http://127.0.0.1:5173
+
+# 生产构建（构建后由 python run.py 在 http://127.0.0.1:8000/ 自动托管）
+npm run build
+```
 
 > 也支持通过 `portable/install.py`（Python 3.12 独立便携环境）与 `portable/run.py serve --device cpu --host 127.0.0.1 --port 8766` 启动。
 
@@ -49,13 +63,22 @@ Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -ContentType $type -B
 
 SDK 入口使用同一张 LangGraph 图和独立的演示 SQLite，预置左眼报告可用于验证 MaaS 解读。SDK 的演示接口返回文本，本地门户可以打开完整图文报告。开发模式和 `python run.py` 共用配置加载器，依次读取 `.env` 和可选的 `.env.local`，并优先采用已有的进程环境变量。
 
-### 从患者门户调用云端 Runtime
+### 从本机工作台协同云端多智能体大脑
 
-安装 `requirements-agentarts.txt` 后，在本机 `.env` 配置 `RETINA_AGENTARTS_ENDPOINT`（HTTPS 网关地址）、`RETINA_AGENTARTS_REGION`、`RETINA_AGENTARTS_RUNTIME`，以及 `RETINA_AGENTARTS_CREDENTIALS_FILE`（华为云访问密钥 CSV 的本机路径）。也可通过 `HUAWEICLOUD_SDK_AK` 和 `HUAWEICLOUD_SDK_SK` 提供 IAM 凭据。重启 `python run.py` 后，患者门户的「对话模式」可选择「云端演示」。点击「绑定演示档案」，再点击「查看左眼报告」或在聊天框询问。切回「本地」即可继续查本机影像、图文报告和症状咨询。
+安装 `requirements-agentarts.txt` 后，在本机 `.env` 配置 `RETINA_AGENTARTS_ENDPOINT`（HTTPS 网关地址）、`RETINA_AGENTARTS_REGION`、`RETINA_AGENTARTS_RUNTIME`，以及 `RETINA_AGENTARTS_CREDENTIALS_FILE`（华为云访问密钥 CSV 的本机路径）。也可通过 `HUAWEICLOUD_SDK_AK` 和 `HUAWEICLOUD_SDK_SK` 提供 IAM 凭据。
 
-本地和云端各自保留会话和对话记录。云端模式由 FastAPI 签名发起调用，只向 Runtime 发送固定的演示档案编号或报告查询指令。浏览器仍通过同一个本机聊天接口收发消息。
+重启 `python run.py` 后，医患双端默认以**“本地数据与视觉推理 + 云端 AgentArts 多智能体大脑”**协同运行：
+- 本地后端负责读取本地 SQLite、在本地 GPU 执行新片六模型与四类病灶推理并生成 A4 图文报告；
+- 发往华为云 AgentArts 的上下文**严格脱敏**（不发送患者真实姓名与手机号），云端容器内打包了 `knowledge_base/` 并运行双端四阶段 LangGraph（急症与意图守门 -> 知识库检索 -> 报告/症状/科普分支 -> 安全护栏）结合华为云 MaaS DeepSeek 生成回答，随后由本机合并报告链接返回前端展示；
+- 也可在顶部引擎切换器随时切回「本地离线智能体（兜底）」。
 
-云端入口实现在 [agent/runtime/app.py](agent/runtime/app.py)。根目录保留 SDK 的入口、配置和 Dockerfile，构建上下文使用仓库根目录。发布时，在有 AgentArts 和 SWR 权限的环境里配置部署凭据，在部署配置中设置目标区域，执行 `agentarts deploy --swr-org <组织> --swr-repo <仓库>`。在支持 ARM64 模拟的 Windows Docker Desktop 上，先设置 `$env:DOCKER_DEFAULT_PLATFORM = 'linux/arm64'`，让 SDK 调用 Docker 时构建 ARM64 镜像。发布时通过运行时配置注入 `MAAS_API_KEY`，然后使用同一会话从云端复测。镜像上下文只包含程序、依赖清单和公开演示素材。部署和调用说明见 [华为云运行时 SDK 文档](https://support.huaweicloud.com/highcode-agentarts/agentarts_10_030.html)。
+云端入口实现在 [agent/runtime/app.py](agent/runtime/app.py)，双端协同图在 [inference/clinical_agent_graph.py](inference/clinical_agent_graph.py)，部署配置位于 [.agentarts_config.yaml](.agentarts_config.yaml) 与 [Dockerfile](Dockerfile)。在 `.env` 配置好 `RETINA_AGENTARTS_CREDENTIALS_FILE`（如根目录 `credentials.csv`，已被 `.gitignore` 忽略）或 `HUAWEICLOUD_SDK_AK` / `HUAWEICLOUD_SDK_SK` 及 `MAAS_API_KEY` 后，可直接一键完成构建、推流 SWR、更新云端 Runtime 并执行线上冒烟验收：
+
+```powershell
+python run.py deploy
+```
+
+（该命令会自动检测或拉起 Docker Desktop，构建 `linux/arm64` 镜像、推送到西南-贵阳 SWR、同步注入 `MAAS_API_KEY` 并验证云端响应；也可以通过 `--tag`、`--swr-org`、`--swr-repo` 覆盖默认参数。）部署和调用说明另见 [华为云运行时 SDK 文档](https://support.huaweicloud.com/highcode-agentarts/agentarts_10_030.html)。
 
 ## 启用医生端报告大模型解读
 

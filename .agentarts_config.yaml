@@ -1,20 +1,60 @@
 default_agent: retina-patient-demo
-
 agents:
   retina-patient-demo:
     base:
       name: retina-patient-demo
       entrypoint: agentarts_runtime:app
       dependency_file: requirements-agentarts.txt
+      region: cn-southwest-2
       platform: linux/arm64
       language: python3
       base_image: python:3.10-slim
+      container_runtime: docker
+    swr_config:
+      organization_auto_create: true
+      organization: retina-agentarts-demo
+      repository_auto_create: true
+      repository: retina-patient-demo
     runtime:
       arch: arm64
+      agent_gateway_id: null
+      agent_id: 3c3e5676-a416-4f8d-b7ab-25a1acc9ce90
+      execution_agency_name: null
       invoke_config:
         protocol: HTTP
         port: 8080
+        file_transfer_config: null
+        url_match_type: ACCURATE_MATCH
       network_config:
         network_mode: PUBLIC
+        vpc_config:
+          vpc_id: null
+          subnet_id: null
+          security_group_id: []
       identity_configuration:
         authorizer_type: IAM
+        authorizer_configuration: null
+      observability:
+        tracing:
+          enabled: false
+        metrics:
+          enabled: false
+        logs:
+          enabled: false
+      artifact_source:
+        url: null
+        swr_instance_id: null
+        commands: []
+      storage_config:
+        sfs_turbo:
+          sfs_turbo_id: null
+          sfs_path: null
+          mount_path: null
+          read_only: null
+        session_storage:
+          mount_path: null
+      lifecycle_config:
+        idle_session_timeout_sec: null
+        max_alive_time_sec: null
+      environment_variables: []
+      tags: []

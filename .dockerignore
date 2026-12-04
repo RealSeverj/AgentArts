@@ -11,6 +11,8 @@
 !agent/runtime/requirements.txt
 !inference/
 !inference/*.py
+!knowledge_base/
+!knowledge_base/*.md
 !examples/
 !examples/IDRiD_03.jpg
 !examples/IDRiD-LICENSE.txt

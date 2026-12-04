@@ -7,17 +7,22 @@ import hmac
 from ipaddress import ip_address
 import json
 import logging
+from pathlib import Path
 import threading
+from urllib.parse import urlsplit
 import uuid
 
 from fastapi import FastAPI, Request, Security
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.security import APIKeyHeader
+from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from inference.agentarts_client import CloudChatUnavailable
+from inference.clinical_agent_graph import build_clinical_agent_graph, invoke_clinical_agent_graph
 from inference.clinical_review import build_clinical_review
 from inference.clinical_workflow import (
     CareEvaluateRequest,
@@ -26,6 +31,7 @@ from inference.clinical_workflow import (
     IntakeRequest,
     evaluate_care_rules,
 )
+from inference.cloud_bridge import build_sanitized_context, merge_bridge_response, sanitize_query_for_cloud
 from inference.hospital_system import (
     AgentQueryRequest,
     HospitalImageUploadRequest,
@@ -34,8 +40,8 @@ from inference.hospital_system import (
     PortalChatRequest,
 )
 from inference.image_io import InputImageError, URLFetchPolicy, fetch_and_decode_image
-from inference.local_llm import LocalExplanationUnavailable
-from inference.patient_graph import PatientInferenceBusy, build_patient_graph, invoke_patient_graph
+from inference.local_llm import LocalExplanationUnavailable, MaaSReportExplainer
+from inference.patient_graph import PatientInferenceBusy
 from inference.schemas import FundusResponse, ScreenRequest, failure_response
 from inference.settings import Settings
 
@@ -53,7 +59,10 @@ def _local_report_request(request: Request) -> bool:
     except ValueError:
         return False
     origin = request.headers.get("origin")
-    return origin is None or origin == f"{request.url.scheme}://{request.url.netloc}"
+    if origin is None:
+        return True
+    parsed = urlsplit(origin)
+    return parsed.scheme in {"http", "https"} and parsed.hostname in LOOPBACK_HOSTS
 
 
 def safe_json(payload, status_code=200):
@@ -166,11 +175,25 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
                   docs_url="/docs" if settings.docs_enabled else None, redoc_url=None,
                   openapi_url="/openapi.json" if settings.docs_enabled else None)
     app.state.engine = injected_engine
-    patient_graph = build_patient_graph(
-        hospital, get_engine=lambda: app.state.engine, inference_gate=gate,
-        explain=getattr(report_explainer, "explain_patient", None),
+    llm_generate = (
+        report_explainer.generate_agent_reply
+        if isinstance(report_explainer, MaaSReportExplainer) and report_explainer.is_available()
+        else None
+    )
+    clinical_graph = build_clinical_agent_graph(
+        hospital,
+        get_engine=lambda: app.state.engine,
+        inference_gate=gate,
+        llm_generate=llm_generate,
+        explain_patient=getattr(report_explainer, "explain_patient", None),
     )
     app.add_middleware(RequestBoundary, max_body_bytes=settings.max_body_bytes)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origin_regex=r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$",
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     def request_id(request):
         return getattr(request.state, "request_id", uuid.uuid4().hex)
@@ -518,40 +541,94 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
             report_explanation_gate.release()
         return safe_json({"ok": True, **result})
 
+    @app.get("/v1/his/portal/config", include_in_schema=False)
+    def his_portal_config(request: Request):
+        cloud_ready = cloud_chat is not None and _local_report_request(request)
+        return safe_json({
+            "ok": True,
+            "ready": ready(),
+            "cloud_available": cloud_ready,
+            "llm_label": getattr(report_explainer, "label", None),
+            "default_backend": "cloud" if cloud_ready else "local",
+        })
+
     @app.post("/v1/his/portal/chat", include_in_schema=False)
     def his_portal_chat(body: PortalChatRequest, request: Request):
-        from inference.portal_pages import handle_portal_chat
+        from inference.portal_pages import handle_doctor_records_query
 
         if body.backend == "cloud":
-            if body.role != "patient":
-                return safe_json({"ok": False, "reply": "云端演示仅支持患者端。"}, 422)
             if cloud_chat is None or not _local_report_request(request):
-                return safe_json({"ok": False, "reply": "此门户暂未启用云端演示，可继续使用本地。"}, 503)
+                return safe_json({"ok": False, "reply": "此门户暂未启用云端智能体，可继续使用本地模式。"}, 503)
             try:
-                return safe_json(cloud_chat.chat(body))
+                cloud_context, local_meta = build_sanitized_context(
+                    hospital, body, engine=app.state.engine, gate=gate,
+                )
+                sanitized_msg = sanitize_query_for_cloud(
+                    body.query,
+                    patient_name=local_meta.get("patient_name"),
+                    phone=local_meta.get("phone"),
+                    role=body.role,
+                )
+                cloud_res = cloud_chat.chat(
+                    body,
+                    sanitized_message=sanitized_msg,
+                    context=cloud_context,
+                )
+                return safe_json(merge_bridge_response(
+                    cloud_res, local_meta, role=body.role, backend="cloud",
+                ))
+            except PatientInferenceBusy as err:
+                return safe_json({"ok": False, "reply": str(err)}, 429)
             except ValueError as error:
                 return safe_json({"ok": False, "reply": str(error)}, 422)
             except CloudChatUnavailable as error:
                 return safe_json({"ok": False, "reply": str(error)}, 502)
-
-        if body.role == "patient":
-            try:
-                return safe_json(invoke_patient_graph(
-                    patient_graph, body, allow_explanation=_local_report_request(request),
-                ))
-            except PatientInferenceBusy as err:
-                return safe_json({"ok": False, "reply": str(err)}, 429)
             except RuntimeError as err:
                 return safe_json({"ok": False, "reply": str(err)}, 503)
 
-        if not gate.acquire(blocking=False):
-            return safe_json({"ok": False, "reply": "推理服务正忙，请稍候片刻再试。"}, 429)
+        if body.role == "doctor" and body.action == "auto" and any(
+            k in (body.query or "") for k in ("调出", "调阅", "全部已归档")
+        ):
+            phone = (body.phone or "").strip() or hospital.get_active_phone("doctor")
+            if phone:
+                eye_arg = "" if body.eye == "auto" else ("左眼" if body.eye == "left" else "右眼")
+                rec = handle_doctor_records_query(hospital, f"{phone} {eye_arg} {body.query}")
+                return safe_json({
+                    "ok": True,
+                    "role": "doctor",
+                    "backend": "local",
+                    "intent": "records_list",
+                    **rec,
+                    "overview": hospital.get_patient_overview(phone),
+                    "agent_trace": [
+                        {"agent": "A1 · 导诊与急症守门", "status": "done", "summary": "识别为医生调阅已归档报告"},
+                        {"agent": "A4 · 档案历史调阅", "status": "done", "summary": f"已检索 {len(rec.get('reports') or [])} 份历史临床报告"},
+                    ],
+                    "citations": [],
+                    "urgent_detected": False,
+                }, 200)
+
         try:
-            return safe_json(handle_portal_chat(hospital, body, app.state.engine), 200)
+            local_context, local_meta = build_sanitized_context(
+                hospital, body, engine=app.state.engine, gate=gate,
+            )
+            agent_res = invoke_clinical_agent_graph(
+                clinical_graph,
+                role=body.role,
+                query=body.query,
+                action=body.action,
+                eye=body.eye,
+                session_id=body.session_id,
+                context=local_context,
+                allow_llm=_local_report_request(request),
+            )
+            return safe_json(merge_bridge_response(
+                agent_res, local_meta, role=body.role, backend="local",
+            ), 200)
+        except PatientInferenceBusy as err:
+            return safe_json({"ok": False, "reply": str(err)}, 429)
         except RuntimeError as err:
             return safe_json({"ok": False, "reply": str(err)}, 503)
-        finally:
-            gate.release()
 
     @app.post("/v1/his/agent/patient/session", tags=["hospital_agent"])
     def his_agent_patient_session(body: AgentQueryRequest, request: Request, key: str | None = Security(KEY_HEADER)):
@@ -620,5 +697,16 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
         from inference.portal_pages import handle_doctor_records_query
 
         return safe_json(handle_doctor_records_query(hospital, body.query), 200)
+
+    frontend_dist = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+    frontend_index = frontend_dist / "index.html"
+    if frontend_index.is_file():
+        assets_dir = frontend_dist / "assets"
+        if assets_dir.is_dir():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend_assets")
+
+        @app.get("/", include_in_schema=False)
+        def frontend_root():
+            return FileResponse(str(frontend_index))
 
     return app
