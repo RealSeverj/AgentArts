@@ -306,7 +306,6 @@ class HospitalClosedLoopTests(unittest.TestCase):
         self.assertEqual(parser.parse_args(["doctor"]).command, "doctor")
         self.assertEqual(parser.parse_args(["test"]).command, "test")
         self.assertEqual(parser.parse_args(["deploy"]).command, "deploy")
-        self.assertEqual(parser.parse_args(["export"]).command, "export")
 
     def test_load_local_env_respects_existing_environment(self):
         import run as root_run

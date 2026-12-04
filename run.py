@@ -1,12 +1,11 @@
 """One-click launcher for the Retinal Screening & Hospital Closed-Loop System.
 
 Usage:
-    python run.py           # Start the local API and hospital portal (127.0.0.1:8000)
+    python run.py           # Start the local API and portal (127.0.0.1:8000)
     python run.py doctor    # Check Python env, model weights, demo samples and LLM config
     python run.py test      # Run the unit test suite
     python run.py deploy    # Build ARM64 image, push to Huawei SWR, update AgentArts and verify
-    python run.py export --origin https://your-tunnel-url.trycloudflare.com
-    python run.py up        # Start local API and the legacy fixed HTTPS relay
+    python run.py up        # Start local API with optional SSH reverse relay
 """
 from __future__ import annotations
 
@@ -102,15 +101,6 @@ def _ensure_py310() -> None:
     env = dict(os.environ, RETINA_SKIP_PY310_REEXEC="1")
     code = subprocess.call([str(target), str(Path(__file__).resolve()), *sys.argv[1:]], env=env)
     raise SystemExit(code)
-
-
-def cmd_export(origin: str) -> None:
-    from agent.export_dify_workflows import export_dify_workflows, origin_url
-    from portable.run import new_machine_key
-
-    dify_dir = ROOT / "agent" / "agent_ready_local" / "dify_workflows"
-    export_dify_workflows(dify_dir, origin=origin_url(origin), api_key=new_machine_key())
-    print(f"[导出] 已生成 Dify 0.6.0 双应用工作流至：{dify_dir}")
 
 
 def cmd_doctor() -> int:
@@ -255,9 +245,6 @@ def build_parser() -> argparse.ArgumentParser:
                            help="医生端报告解读模式（默认 auto：有 MAAS_API_KEY 走华为 MaaS，否则检测本地 GGUF）")
             p.add_argument("--maas-llm", action="store_true", help="显式强制使用华为 MaaS DeepSeek 生成报告解读")
 
-    exp = sub.add_parser("export", help="刷新导出 AgentArts 工作流包")
-    exp.add_argument("--origin", default=origin_default)
-
     dep = sub.add_parser("deploy", help="构建 ARM64 镜像并一键部署更新至华为云 AgentArts")
     dep.add_argument("--agent", default=None, help="目标 Runtime 名称（默认读取 .agentarts_config.yaml）")
     dep.add_argument("--tag", default=None, help="镜像 Tag（默认使用 UTC 时间戳确保刷新）")
@@ -289,9 +276,6 @@ def main() -> int:
             swr_repo=args.swr_repo,
             verify=not args.no_verify,
         )
-    if cmd == "export":
-        cmd_export(getattr(args, "origin", _env_str("RETINA_PUBLIC_ORIGIN", DEFAULT_PUBLIC_ORIGIN)))
-        return 0
     if cmd in ("up", "local"):
         cmd_serve(
             with_tunnel=(cmd == "up"),

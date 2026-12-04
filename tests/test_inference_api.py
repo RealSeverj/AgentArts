@@ -18,7 +18,7 @@ from inference.settings import Settings
 KEY = "test-only-" + "x" * 40
 HEADERS = {"X-API-Key": KEY}
 URL = "https://public.example/image.jpg?signature=SECRET"
-CONTRACT = json.loads((Path(__file__).resolve().parents[1] / "delivery/agentarts_integration_20261114/tool_contract.json").read_text(encoding="utf-8"))
+CONTRACT = json.loads((Path(__file__).resolve().parents[1] / "configs/inference/tool_contract.json").read_text(encoding="utf-8"))
 
 
 def decoded_fetcher(url, *, policy):

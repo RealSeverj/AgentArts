@@ -15,7 +15,7 @@ import uuid
 from fastapi import FastAPI, Request, Security
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.security import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -500,6 +500,13 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
         except (ValueError, InputImageError) as err:
             return safe_json({"ok": False, "message": str(err)}, 422)
 
+    @app.get("/v1/his/reports/{report_id}", include_in_schema=False)
+    def his_get_report_detail(report_id: str):
+        report = hospital.get_report(report_id)
+        if report is None:
+            return safe_json({"ok": False, "message": "未找到对应的眼底检查报告。"}, 404)
+        return safe_json({"ok": True, "report": report}, 200)
+
     @app.get("/v1/his/reports/{report_id}/{name}", include_in_schema=False)
     def his_view_report(report_id: str, name: str, request: Request):
         if name == "patient.html":
@@ -630,6 +637,105 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
         except RuntimeError as err:
             return safe_json({"ok": False, "reply": str(err)}, 503)
 
+    @app.post("/v1/his/portal/chat/stream", include_in_schema=False)
+    async def his_portal_chat_stream(body: PortalChatRequest, request: Request):
+        from inference.cloud_bridge import _needs_report_analysis
+        from inference.hospital_system import extract_eye, extract_phone
+
+        def _sse(event: str, payload: dict) -> str:
+            return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+        async def _generate():
+            try:
+                if body.backend == "cloud" and (cloud_chat is None or not _local_report_request(request)):
+                    yield _sse("error", {"ok": False, "reply": "此门户暂未启用云端智能体，请切换本地离线模式。"})
+                    return
+
+                yield _sse("stage", {"step": 1, "total": 4, "label": "正在检索院内患者档案与影像队列..."})
+
+                channel = "doctor" if body.role == "doctor" else (f"patient:{body.session_id}" if body.session_id else "patient")
+                phone = extract_phone(body.phone or "") or extract_phone(body.query) or hospital.get_active_phone(channel)
+                overview_preview = hospital.get_patient_overview(phone) if phone else None
+                pending_eyes = set((overview_preview or {}).get("pending_eyes") or [])
+                target_eye = extract_eye(body.query) if body.eye == "auto" else body.eye
+                will_infer = bool(
+                    overview_preview
+                    and _needs_report_analysis(body)
+                    and pending_eyes
+                    and (target_eye is None or target_eye in pending_eyes)
+                )
+
+                yield _sse("stage", {
+                    "step": 2,
+                    "total": 4,
+                    "label": (
+                        "正在运行本地六模型视觉引擎与四类病灶定位..."
+                        if will_infer
+                        else "正在提取结构化筛查证据并执行隐私脱敏..."
+                    ),
+                })
+
+                ctx, local_meta = await run_in_threadpool(
+                    build_sanitized_context, hospital, body, engine=app.state.engine, gate=gate,
+                )
+
+                if body.backend == "cloud":
+                    yield _sse("stage", {"step": 3, "total": 4, "label": "正在协同华为云 AgentArts 多智能体与医学知识库..."})
+                    sanitized_msg = sanitize_query_for_cloud(
+                        body.query,
+                        patient_name=local_meta.get("patient_name"),
+                        phone=local_meta.get("phone"),
+                        role=body.role,
+                    )
+                    agent_res = await run_in_threadpool(
+                        cloud_chat.chat, body, sanitized_message=sanitized_msg, context=ctx,
+                    )
+                    backend_used = "cloud"
+                else:
+                    yield _sse("stage", {"step": 3, "total": 4, "label": "正在运行本地多智能体编排与医学知识库溯源..."})
+                    agent_res = await run_in_threadpool(
+                        invoke_clinical_agent_graph,
+                        clinical_graph,
+                        role=body.role,
+                        query=body.query,
+                        action=body.action,
+                        eye=body.eye,
+                        session_id=body.session_id,
+                        context=ctx,
+                        allow_llm=_local_report_request(request),
+                    )
+                    backend_used = "local"
+
+                yield _sse("stage", {"step": 4, "total": 4, "label": "正在完成医疗安全护栏校验并汇总报告..."})
+                merged = merge_bridge_response(agent_res, local_meta, role=body.role, backend=backend_used)
+
+                full_reply = merged.get("reply") or ""
+                chunk_size = 10
+                for idx in range(0, len(full_reply), chunk_size):
+                    yield _sse("delta", {"text": full_reply[idx: idx + chunk_size]})
+                    await asyncio.sleep(0.014)
+
+                yield _sse("done", merged)
+            except PatientInferenceBusy as err:
+                yield _sse("error", {"ok": False, "reply": str(err)})
+            except CloudChatUnavailable as err:
+                yield _sse("error", {"ok": False, "reply": str(err)})
+            except ValueError as err:
+                yield _sse("error", {"ok": False, "reply": str(err)})
+            except RuntimeError as err:
+                yield _sse("error", {"ok": False, "reply": str(err)})
+            except Exception:
+                yield _sse("error", {"ok": False, "reply": "本次智能体处理异常，请稍后重试。"})
+
+        return StreamingResponse(
+            _generate(),
+            media_type="text/event-stream; charset=utf-8",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
     @app.post("/v1/his/agent/patient/session", tags=["hospital_agent"])
     def his_agent_patient_session(body: AgentQueryRequest, request: Request, key: str | None = Security(KEY_HEADER)):
         rid = request_id(request)
@@ -706,7 +812,12 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
             app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend_assets")
 
         @app.get("/", include_in_schema=False)
-        def frontend_root():
+        @app.get("/patient", include_in_schema=False)
+        @app.get("/patient/{subpath:path}", include_in_schema=False)
+        @app.get("/doctor", include_in_schema=False)
+        @app.get("/doctor/{subpath:path}", include_in_schema=False)
+        @app.get("/imaging", include_in_schema=False)
+        def frontend_root(subpath: str = ""):
             return FileResponse(str(frontend_index))
 
     return app

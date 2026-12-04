@@ -37,11 +37,11 @@ PHONE_RE = re.compile(r"(?<!\d)(1[3-9]\d{9})(?!\d)")
 EYE_CN = {"left": "左眼", "right": "右眼"}
 EYE_MEDICAL = {"left": "左眼（OS）", "right": "右眼（OD）"}
 CARE_LEVEL_STYLE = """
-  .care-level{display:inline-block;border-radius:6px;padding:1px 8px;font-weight:700;white-space:nowrap;background:#e2e8f0;color:#334155}
-  .care-level-l4{background:#fee2e2;color:#991b1b}
-  .care-level-l3{background:#ffedd5;color:#9a3412}
-  .care-level-l2{background:#fef3c7;color:#854d0e}
-  .care-level-l1{background:#dcfce7;color:#166534}
+  .care-level{display:inline-block;border-radius:999px;padding:2px 10px;font-weight:700;font-size:12px;white-space:nowrap;background:#efe8dc;color:#615b52;border:1px solid #e6ded2}
+  .care-level-l4{background:#fdeceb;color:#9e2a2b;border-color:#f6c8c5}
+  .care-level-l3{background:#fdf1e6;color:#9a4b1c;border-color:#f3d1b3}
+  .care-level-l2{background:#fbf6e2;color:#7d6014;border-color:#ece0ae}
+  .care-level-l1{background:#eef5f0;color:#335240;border-color:#c9dec9}
 """
 
 
@@ -929,28 +929,38 @@ class HospitalSystemStore:
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{escape(patient.get('name', '患者'))}的个人眼健康解读单</title>
 <style>
-  @page{{size:A4 portrait;margin:14mm}}
+  @page{{size:A4 portrait;margin:13mm 12mm}}
   *{{box-sizing:border-box}}
-  body{{margin:0;padding:24px;background:#f7f9fc;color:#1e293b;font:15px/1.75 "PingFang SC","Microsoft YaHei",sans-serif}}
-  .wrap{{max-width:860px;margin:0 auto}}
-  .toolbar{{display:flex;justify-content:space-between;align-items:center;background:#fff;border:1px solid #dbe4f0;border-radius:10px;padding:12px 18px;margin-bottom:16px}}
-  .btn{{border:none;background:#0f4c81;color:#fff;padding:9px 18px;border-radius:7px;font-weight:700;cursor:pointer}}
-  .hero{{background:#fff;border:1px solid #dbe4f0;border-radius:12px;padding:22px 24px;margin-bottom:14px}}
-  .hero.tone-ok{{border-left:6px solid #16a34a;background:#f0fdf4}}
-  .hero.tone-urgent{{border-left:6px solid #b91c1c;background:#fef2f2}}
-  .hero.tone-warn{{border-left:6px solid #c2410c;background:#fff7ed}}
-  .hero.tone-mild{{border-left:6px solid #ca8a04;background:#fffbeb}}
-  .hero.tone-info{{border-left:6px solid #0284c7;background:#f0f9ff}}
+  body{{margin:0;padding:24px 16px;background:#fbf8f3;color:#25231f;font:14.5px/1.75 "PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+  .wrap{{max-width:840px;margin:0 auto}}
+  .toolbar{{display:flex;justify-content:space-between;align-items:center;gap:12px;background:#fffdf9;border:1px solid #e6ded2;border-radius:18px;padding:12px 18px;margin-bottom:16px;box-shadow:0 2px 8px rgba(37,35,31,.04)}}
+  .toolbar span{{font-size:13px;color:#615b52}}
+  .toolbar strong{{color:#25231f}}
+  .btn{{border:none;background:#446853;color:#fff;padding:9px 18px;border-radius:999px;font-weight:700;font-size:13px;cursor:pointer;transition:background .15s ease}}
+  .btn:hover{{background:#335240}}
+  .hero{{background:#fffdf9;border:1px solid #e6ded2;border-radius:22px;padding:24px 26px;margin-bottom:16px;box-shadow:0 2px 10px rgba(37,35,31,.04)}}
+  .hero.tone-ok{{border-left:5px solid #446853;background:linear-gradient(135deg,#fffdf9 0%,#eef5f0 100%)}}
+  .hero.tone-urgent{{border-left:5px solid #b9382c;background:linear-gradient(135deg,#fffdf9 0%,#fdeceb 100%)}}
+  .hero.tone-warn{{border-left:5px solid #d6763f;background:linear-gradient(135deg,#fffdf9 0%,#fdf5ee 100%)}}
+  .hero.tone-mild{{border-left:5px solid #b58922;background:linear-gradient(135deg,#fffdf9 0%,#fbf6e2 100%)}}
+  .hero.tone-info{{border-left:5px solid #597f69;background:linear-gradient(135deg,#fffdf9 0%,#f6f1e9 100%)}}
 {CARE_LEVEL_STYLE}
-  h1{{margin:0 0 8px;font-size:22px;color:#0f172a}}
-  .meta{{font-size:13.5px;color:#475569;display:flex;flex-wrap:wrap;gap:14px}}
-  .card{{background:#fff;border:1px solid #dbe4f0;border-radius:12px;padding:18px 22px;margin-bottom:14px}}
-  .card h2{{margin:0 0 10px;font-size:16.5px;color:#0f4c81}}
+  h1{{margin:0 0 10px;font-size:22px;color:#243c2e;letter-spacing:.2px}}
+  .meta{{font-size:12.5px;color:#615b52;display:flex;flex-wrap:wrap;gap:8px 16px;padding-bottom:12px;border-bottom:1px solid #efe8dd}}
+  .card{{background:#fffdf9;border:1px solid #e6ded2;border-radius:20px;padding:18px 22px;margin-bottom:14px;break-inside:avoid}}
+  .card h2{{margin:0 0 10px;font-size:15.5px;color:#335240;padding-left:10px;border-left:3.5px solid #446853}}
+  .card ul{{margin:6px 0 0;padding-left:20px;color:#3d3933}}
+  .card li{{margin-bottom:5px}}
   .imgs{{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}}
-  figure{{margin:0;background:#0f172a;border-radius:8px;padding:8px;color:#e2e8f0}}
-  figure img{{width:100%;border-radius:4px;display:block}}
-  figcaption{{font-size:12.5px;margin-top:6px;text-align:center}}
-  @media print{{body{{padding:0;background:#fff}}.no-print{{display:none}}}}
+  figure{{margin:0;background:#1b1a17;border-radius:16px;padding:10px;color:#e7e2d9;break-inside:avoid}}
+  figure img{{width:100%;border-radius:10px;display:block}}
+  figcaption{{font-size:12px;margin-top:8px;text-align:center;color:#cfc7ba}}
+  @media print{{
+    body{{padding:0;background:#ffffff;font-size:13px}}
+    .no-print{{display:none !important}}
+    .hero,.card{{box-shadow:none;background:#ffffff !important;border-color:#d8cfc2}}
+    .imgs{{grid-template-columns:1fr 1fr !important}}
+  }}
 </style>
 <div class="wrap">
   <div class="toolbar no-print">

@@ -76,6 +76,15 @@ class AgentArtsPortalTests(unittest.TestCase):
             root_page = client.get("/")
             if root_page.status_code == 200:
                 self.assertIn('<div id="app"></div>', root_page.text)
+                for spa_path in ("/patient", "/doctor", "/imaging"):
+                    self.assertEqual(client.get(spa_path).status_code, 200)
+
+            ov = client.get(f"/v1/his/patients/{CLOUD_DEMO_PHONE}").json()
+            if ov.get("reports"):
+                rep_id = ov["reports"][0]["report_id"]
+                det = client.get(f"/v1/his/reports/{rep_id}")
+                self.assertEqual(det.status_code, 200)
+                self.assertEqual(det.json()["report"]["report_id"], rep_id)
 
             bound = client.post(
                 self.path,
@@ -147,6 +156,27 @@ class AgentArtsPortalTests(unittest.TestCase):
             self.assertEqual(unavailable.status_code, 502)
             self.assertIn("AgentArts", unavailable.json()["reply"])
             send.assert_called_once()
+
+    def test_stream_endpoint_emits_stage_delta_and_done_events(self):
+        with self.client as client:
+            resp = client.post(
+                "/v1/his/portal/chat/stream",
+                json={
+                    "role": "patient",
+                    "backend": "local",
+                    "session_id": "test-stream",
+                    "phone": CLOUD_DEMO_PHONE,
+                    "action": "education",
+                    "query": "青光眼怎么发生的",
+                },
+            )
+            self.assertEqual(resp.status_code, 200)
+            self.assertIn("text/event-stream", resp.headers.get("content-type", ""))
+            body = resp.text
+            self.assertIn("event: stage", body)
+            self.assertIn("event: delta", body)
+            self.assertIn("event: done", body)
+            self.assertIn("眼压", body)
 
 
 if __name__ == "__main__":
