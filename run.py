@@ -16,7 +16,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from portable.ssh_tunnel import TunnelSupervisor
+from backend.ops.ssh_tunnel import TunnelSupervisor
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_PUBLIC_ORIGIN = "https://retina.example.com"
@@ -105,7 +105,7 @@ def _ensure_py310() -> None:
 
 def cmd_doctor() -> int:
     sys.path.insert(0, str(ROOT))
-    from portable.local_llm_server import local_llm_paths
+    from backend.ops.local_llm_server import local_llm_paths
 
     print("=" * 64)
     print("视健康·本地开发环境自检")
@@ -119,7 +119,7 @@ def cmd_doctor() -> int:
     print(f"[配置] RETINA_LLM_MODE={llm_mode} | MAAS_API_KEY: {'已配置' if maas_configured else '未配置'}")
 
     models_ok = True
-    registry_path = ROOT / "portable" / "models.json"
+    registry_path = ROOT / "models" / "models.json"
     if registry_path.is_file():
         registry = json.loads(registry_path.read_text(encoding="utf-8"))
         for key, item in (registry.get("models") or {}).items():
@@ -129,22 +129,25 @@ def cmd_doctor() -> int:
             print(f"[权重:{key}] {'就绪' if ok else '缺失'} -> {item['checkpoint']}")
     else:
         models_ok = False
-        print("[权重] 缺失 portable/models.json")
+        print("[权重] 缺失 models/models.json")
 
-    research_files = (
-        ("glaucoma", "02_模型训练与评估/05_本轮训练结果_20261122/glaucoma_partial/best.pt"),
-        ("dinov2_vitb14", "cloud_upload/pretrained/dinov2_vitb14_pretrain.pth"),
+    extra_models = (
+        ("multilabel_11_vitl", "models/multilabel_11/large_full/best.pt"),
+        ("multilabel_11_vitb", "models/multilabel_11/base_disc/best.pt"),
+        ("glaucoma", "models/glaucoma/best.pt"),
+        ("lesion_localization", "models/lesion_localization/model.safetensors"),
+        ("dinov2_vitb14", "models/pretrained/dinov2_vitb14_pretrain.pth"),
     )
-    for key, rel in research_files:
+    for key, rel in extra_models:
         ok = (ROOT / rel).is_file()
         models_ok = models_ok and ok
         print(f"[权重:{key}] {'就绪' if ok else '缺失'} -> {rel}")
 
     samples_ok = True
     for rel in (
-        "examples/IDRiD_03.jpg",
-        "inference_runtime/local_gpu/retina_public_sample_proxy.jpg",
-        "inference/reference_cases/idrid_03/masks.png",
+        "backend/samples/IDRiD_03.jpg",
+        "backend/samples/retina_public_sample_proxy.jpg",
+        "backend/samples/idrid_03/masks.png",
     ):
         ok = (ROOT / rel).is_file()
         samples_ok = samples_ok and ok
@@ -157,14 +160,14 @@ def cmd_doctor() -> int:
 
 
 def cmd_test() -> int:
-    res = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=str(ROOT))
+    res = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "backend/tests"], cwd=str(ROOT))
     return res.returncode
 
 
 def cmd_deploy(*, agent_name: str | None = None, tag: str | None = None,
                swr_org: str | None = None, swr_repo: str | None = None, verify: bool = True) -> int:
     sys.path.insert(0, str(ROOT))
-    from portable.cloud_deploy import deploy_to_agentarts
+    from cloud_agent.deploy import deploy_to_agentarts
 
     return deploy_to_agentarts(
         ROOT,
@@ -179,7 +182,7 @@ def cmd_deploy(*, agent_name: str | None = None, tag: str | None = None,
 def cmd_serve(*, with_tunnel: bool, public_origin: str, ssh_host: str, host: str, port: int, remote_port: int,
               device: str, llm_mode: str = "auto", maas_llm: bool = False) -> None:
     sys.path.insert(0, str(ROOT))
-    from portable.run import serve
+    from backend.ops.server import serve
 
     tunnel: TunnelSupervisor | None = None
     if with_tunnel:

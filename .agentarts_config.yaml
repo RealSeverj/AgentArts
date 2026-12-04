@@ -3,8 +3,8 @@ agents:
   retina-patient-demo:
     base:
       name: retina-patient-demo
-      entrypoint: agentarts_runtime:app
-      dependency_file: requirements-agentarts.txt
+      entrypoint: cloud_agent.runtime_app:app
+      dependency_file: cloud_agent/requirements.txt
       region: cn-southwest-2
       platform: linux/arm64
       language: python3

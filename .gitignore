@@ -4,7 +4,6 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .venv*/
-.inference*-venv/
 build/
 dist/
 *.egg-info/
@@ -20,7 +19,7 @@ dist/
 *.pfx
 *.p12
 
-# Model weights, executables and packages
+# Model weights and binaries (keep models/**/*.json tracked)
 *.pt
 *.pth
 *.safetensors
@@ -35,25 +34,10 @@ dist/
 *.dll
 *.whl
 *.zip
-/weights/
-/checkpoints/
-/cloud_upload/
+/models/lesion_localization/vendor/
 
-# Demo media, patient stores and generated exports
-/agent/agent_ready*/
-/output/
-/runs/
-/data/
-/inference_runtime/*
-!/inference_runtime/local_gpu/
-/inference_runtime/local_gpu/*
-!/inference_runtime/local_gpu/retina_public_sample_proxy.jpg
-/examples/*.jpg
-!/examples/IDRiD_03.jpg
-/examples/*.jpeg
-/examples/*.png
-/inference/reference_cases/*/*.png
-!/inference/reference_cases/idrid_03/masks.png
+# Local runtime data, databases and logs
+/runtime/
 *.sqlite
 *.sqlite3
 *.sqlite3-*
