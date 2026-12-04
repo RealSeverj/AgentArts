@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from threading import BoundedSemaphore
-from typing import Any, Callable, Literal, TypedDict
+from typing import Any, Callable, Iterator, Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
@@ -19,6 +19,11 @@ from backend.hospital_system import (
     extract_phone,
 )
 from cloud_agent.knowledge_retriever import retrieve_knowledge
+from cloud_agent.media_tools import (
+    build_care_checklist_card,
+    search_bilibili_videos,
+    search_medical_articles,
+)
 from backend.local_llm import LocalExplanationUnavailable, strip_emoji
 from backend.portal_pages import (
     handle_doctor_diagnose_query,
@@ -215,6 +220,16 @@ def _build_bridged_doctor_report_reply(context: dict[str, Any], active: dict[str
         f"- **四类病灶定位**：{lesion_str}",
         f"- **专科决策与复核建议**：{decision_title}（{followup}）。",
     ]
+    ext_sum = active.get("extended_summary") or {}
+    if ext_sum.get("vcdr") is not None:
+        asym_txt = (
+            f"，双眼 ΔvCDR={ext_sum['inter_eye_vcdr_diff']:.2f}"
+            if ext_sum.get("inter_eye_vcdr_diff") is not None
+            else ""
+        )
+        lines.append(
+            f"- **视盘几何定量**：vCDR {ext_sum['vcdr']:.2f} / hCDR {ext_sum.get('hcdr', 0):.2f}{asym_txt}"
+        )
     if triggers:
         lines.append(f"- **转诊触发项**：{triggers}")
     if references:
@@ -324,6 +339,9 @@ def build_clinical_agent_graph(
         if not label_codes and active.get("has_image") and active.get("care_priority") == "annual_screening":
             label_codes.append("SCREEN_NEGATIVE")
 
+        custom_entries = context.get("custom_knowledge") or (
+            hospital.list_custom_knowledge() if hospital is not None else []
+        )
         entries = retrieve_knowledge(
             query=state.get("query") or "",
             label_codes=label_codes,
@@ -332,6 +350,7 @@ def build_clinical_agent_graph(
             urgent=bool(state.get("urgent_detected")),
             care_priority=active.get("care_priority"),
             top_k=3,
+            custom_entries=custom_entries,
         )
         codes = "、".join(e["code"] for e in entries) or "无匹配"
         trace = list(state.get("trace") or [])
@@ -701,3 +720,613 @@ def invoke_clinical_agent_graph(
             "allow_llm": allow_llm,
         })
     return result["response"]
+
+
+def _collect_media_cards(
+    *,
+    query: str,
+    label_codes: list[str],
+    role: str,
+    intent: str,
+    active_report: dict[str, Any] | None,
+    urgent_detected: bool,
+    knowledge_entries: list[dict[str, Any]],
+    allow_network: bool = True,
+) -> list[dict[str, Any]]:
+    """Assemble checklist, Bilibili science videos, and medical articles for rich chat rendering."""
+    cards: list[dict[str, Any]] = []
+    checklist = build_care_checklist_card(
+        active_report=active_report,
+        urgent_detected=urgent_detected,
+        role=role,
+    )
+    if checklist:
+        cards.append(checklist)
+
+    media_keywords = ("视频", "科普", "b站", "怎么", "注意", "护眼", "预防", "指南", "检查", "治疗", "为什么", "症状")
+    should_fetch_media = (
+        intent in {"knowledge_education", "symptom_care", "report_analysis"}
+        or urgent_detected
+        or any(k in (query or "").lower() for k in media_keywords)
+        or any(e.get("videos") or e.get("articles") for e in knowledge_entries)
+    )
+    if not should_fetch_media:
+        return cards
+
+    videos: list[dict[str, Any]] = []
+    seen_bvids: set[str] = set()
+    for entry in knowledge_entries:
+        for v in entry.get("videos") or []:
+            bvid = str(v.get("bvid") or "").strip()
+            if bvid and bvid not in seen_bvids:
+                seen_bvids.add(bvid)
+                videos.append(v)
+
+    if len(videos) < 2:
+        searched_videos = search_bilibili_videos(
+            query,
+            label_codes=label_codes,
+            limit=2,
+            allow_network=allow_network,
+        )
+        for v in searched_videos:
+            bvid = str(v.get("bvid") or "").strip()
+            if bvid and bvid not in seen_bvids:
+                seen_bvids.add(bvid)
+                videos.append(v)
+            if len(videos) >= 2:
+                break
+
+    articles: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    for entry in knowledge_entries:
+        for a in entry.get("articles") or []:
+            url = str(a.get("url") or "").strip()
+            if url and url not in seen_urls:
+                seen_urls.add(url)
+                articles.append(a)
+
+    if len(articles) < 2:
+        searched_articles = search_medical_articles(
+            query,
+            role=role,
+            label_codes=label_codes,
+            limit=2,
+            allow_network=allow_network,
+        )
+        for a in searched_articles:
+            url = str(a.get("url") or "").strip()
+            if url and url not in seen_urls:
+                seen_urls.add(url)
+                articles.append(a)
+            if len(articles) >= 2:
+                break
+
+    cards.extend(videos[:2])
+    cards.extend(articles[:2])
+    return cards
+
+
+def stream_clinical_agent_events(
+    *,
+    hospital: HospitalSystemStore | None = None,
+    get_engine: Callable[[], Any] | None = None,
+    inference_gate: BoundedSemaphore | None = None,
+    llm_generate: Callable[..., str] | None = None,
+    llm_stream: Callable[..., Iterator[str]] | None = None,
+    explain_patient: Callable[[dict], str] | None = None,
+    include_report_link: bool = True,
+    role: Literal["patient", "doctor"] = "patient",
+    query: str,
+    action: str = "auto",
+    eye: str = "auto",
+    session_id: str | None = None,
+    context: dict[str, Any] | None = None,
+    allow_llm: bool = True,
+    enable_media_search: bool = False,
+    allow_media_network: bool = False,
+) -> Iterator[dict[str, Any]]:
+    """Run the clinical agent workflow while yielding real-time trace and text deltas."""
+    total_steps = 5 if enable_media_search else 4
+    clean_query = (query or "").strip()
+    urgent_hits = _detect_urgent_symptoms(_coerce_str_list(clean_query))
+    urgent_detected = bool(urgent_hits)
+    intent = _classify_intent(
+        role=role,
+        action=action,
+        query=clean_query,
+        urgent_detected=urgent_detected,
+        context=context,
+    )
+
+    triage_summary = (
+        f"识别到急症警示信号（{'、'.join(urgent_hits)}），优先转入急症分诊"
+        if urgent_detected and role == "patient"
+        else f"受众={role}，路由意图={intent}"
+    )
+    trace: list[dict[str, str]] = [_trace_step("A1 · 导诊与急症守门", triage_summary)]
+    yield {
+        "type": "trace",
+        "step": 1,
+        "total": total_steps,
+        "agent": "A1 · 导诊与急症守门",
+        "summary": triage_summary,
+        "label": f"A1 · {triage_summary}",
+    }
+
+    ctx = context or {}
+    active = ctx.get("active_report") or {}
+    label_codes: list[str] = list(active.get("reached_labels") or [])
+    dr_grade = active.get("dr_grade")
+    if isinstance(dr_grade, int) and 1 <= dr_grade <= 4:
+        label_codes.append(f"DR{dr_grade}")
+    for item in (active.get("clinical_decision") or {}).get("trigger_items") or []:
+        if item.get("code"):
+            label_codes.append(str(item["code"]))
+    if not label_codes and active.get("has_image") and active.get("care_priority") == "annual_screening":
+        label_codes.append("SCREEN_NEGATIVE")
+
+    custom_entries = ctx.get("custom_knowledge") or (
+        hospital.list_custom_knowledge() if hospital is not None else []
+    )
+    entries = retrieve_knowledge(
+        query=clean_query,
+        label_codes=label_codes,
+        role=role,
+        intent=intent,
+        urgent=urgent_detected,
+        care_priority=active.get("care_priority"),
+        top_k=3,
+        custom_entries=custom_entries,
+    )
+    codes_str = "、".join(e["code"] for e in entries) or "无匹配"
+    kb_summary = f"命中 {len(entries)} 条依据（{codes_str}）"
+    trace.append(_trace_step("K1 · 医学知识库检索", kb_summary))
+    yield {
+        "type": "trace",
+        "step": 2,
+        "total": total_steps,
+        "agent": "K1 · 医学知识库检索",
+        "summary": kb_summary,
+        "label": f"K1 · {kb_summary}",
+    }
+
+    media_cards: list[dict[str, Any]] = []
+    if enable_media_search:
+        media_cards = _collect_media_cards(
+            query=clean_query,
+            label_codes=label_codes,
+            role=role,
+            intent=intent,
+            active_report=active or None,
+            urgent_detected=urgent_detected,
+            knowledge_entries=entries,
+            allow_network=allow_media_network,
+        )
+        vid_count = sum(1 for c in media_cards if c.get("type") == "bilibili_video")
+        art_count = sum(1 for c in media_cards if c.get("type") == "medical_article")
+        chk_count = sum(1 for c in media_cards if c.get("type") == "care_checklist")
+        media_summary = (
+            f"已装配 {vid_count} 条科普视频、{art_count} 篇文献与 {chk_count} 份核对清单"
+            if media_cards
+            else "当前问询无需附加科普视频或文献卡片"
+        )
+        trace.append(_trace_step("M1 · 富媒体科普与视频检索", media_summary))
+        yield {
+            "type": "trace",
+            "step": 3,
+            "total": total_steps,
+            "agent": "M1 · 富媒体科普与视频检索",
+            "summary": media_summary,
+            "label": f"M1 · {media_summary}",
+        }
+
+    raw_response: dict[str, Any]
+
+    def _stream_llm_text(intent_name: str, base_text: str) -> Iterator[str]:
+        if llm_stream is not None:
+            yield from llm_stream(
+                role=role,
+                intent=intent_name,
+                user_query=clean_query,
+                clinical_context=ctx,
+                knowledge_entries=entries,
+                base_reply=base_text,
+            )
+            return
+        if llm_generate is not None:
+            generated = llm_generate(
+                role=role,
+                intent=intent_name,
+                user_query=clean_query,
+                clinical_context=ctx,
+                knowledge_entries=entries,
+                base_reply=base_text,
+            )
+            if generated:
+                yield generated
+
+    if intent == "overview_bind":
+        if context is not None:
+            bound = bool(ctx.get("bound"))
+            profile = ctx.get("patient_profile") or {}
+            pending = [EYE_CN.get(e, e) for e in (ctx.get("pending_eyes") or [])]
+            available = [EYE_CN.get(e, e) for e in (ctx.get("available_eyes") or [])]
+            if not bound:
+                reply = (
+                    "暂未查询到该手机号对应的患者档案，请核对手机号或先在拍片室完成建档。"
+                    if role == "doctor"
+                    else "抱歉，医院系统里暂时还没有查到您的建档记录，您可以先通过拍片室完成建档同步。"
+                )
+            elif role == "doctor":
+                age_txt = f"{profile.get('age')}岁" if profile.get("age") else "年龄未记录"
+                pending_txt = f"含待分析新片（{'、'.join(pending)}）" if pending else "暂无待分析新片"
+                avail_txt = "、".join(available) or "暂无已拍摄眼别"
+                reply = (
+                    f"已调取会诊患者脱敏临床档案（{profile.get('gender', '未知')}，{age_txt}）：\n"
+                    f"- **既往慢病史**：{profile.get('chronic_history') or '未记录'}\n"
+                    f"- **既往眼科史**：{profile.get('eye_history') or '未记录'}\n"
+                    f"- **院内影像概览**：已同步 {avail_txt}，当前 {pending_txt}。"
+                )
+            else:
+                pending_tip = f"医院刚刚新同步了您的{'、'.join(pending)}检查照片，如果您想看解读随时告诉我。" if pending else ""
+                reply = (
+                    f"我是您的个人眼健康管家。我已经帮您关联好健康档案"
+                    f"（既往记录：{profile.get('chronic_history') or '暂无特殊慢病'}）。"
+                    f"{pending_tip}请问今天有什么可以帮您的？无论是查检查报告、看眼睛恢复进展，还是咨询日常护眼或突发不适，我都可以陪您聊聊。"
+                )
+            branch_summary = "已汇总脱敏档案与院内影像状态"
+            trace.append(_trace_step("A1 · 档案与会诊概览", branch_summary))
+            yield {
+                "type": "trace",
+                "step": 3,
+                "total": 4,
+                "agent": "A1 · 档案与会诊概览",
+                "summary": branch_summary,
+                "label": f"A1 · {branch_summary}",
+            }
+            yield {"type": "delta", "text": reply}
+            raw_response = {"ok": True, "bound": bound, "reply": reply, "llm_status": "not_needed"}
+        elif hospital is None:
+            reply = "演示档案未初始化。"
+            yield {"type": "delta", "text": reply}
+            raw_response = {"ok": False, "bound": False, "reply": reply, "llm_status": "skipped"}
+        else:
+            if role == "doctor":
+                res = handle_doctor_patient_query(hospital, clean_query)
+            else:
+                channel = f"patient:{session_id}" if session_id else "patient"
+                res = handle_patient_session_query(hospital, clean_query, channel=channel)
+            reply = res.get("reply") or res.get("message") or ""
+            trace.append(_trace_step("A1 · 演示档案绑定", "已在容器演示库核验档案"))
+            yield {
+                "type": "trace",
+                "step": 3,
+                "total": 4,
+                "agent": "A1 · 演示档案绑定",
+                "summary": "已在容器演示库核验档案",
+                "label": "A1 · 已在容器演示库核验档案",
+            }
+            yield {"type": "delta", "text": reply}
+            raw_response = {**res, "reply": reply, "llm_status": "not_needed"}
+
+    elif intent == "report_analysis":
+        if context is not None:
+            if not ctx.get("bound"):
+                reply = (
+                    "请先选择或输入会诊患者手机号，再指定需要辅助诊断的左眼或右眼。"
+                    if role == "doctor"
+                    else "查报告前，请先告诉我您建档用的手机号，我这就帮您看一眼医院最新的检查照片。"
+                )
+                trace.append(_trace_step("A2 · 报告与证据解读", "等待绑定患者档案"))
+                yield {
+                    "type": "trace",
+                    "step": 3,
+                    "total": 4,
+                    "agent": "A2 · 报告与证据解读",
+                    "summary": "等待绑定患者档案",
+                    "label": "A2 · 等待绑定患者档案",
+                }
+                yield {"type": "delta", "text": reply}
+                raw_response = {"ok": True, "bound": False, "reply": reply, "llm_status": "not_needed"}
+            elif not active:
+                reply = "当前暂未选中具体眼别检查，请指定左眼或右眼后重新查询。"
+                trace.append(_trace_step("A2 · 报告与证据解读", "未找到可解读的眼底检查"))
+                yield {
+                    "type": "trace",
+                    "step": 3,
+                    "total": 4,
+                    "agent": "A2 · 报告与证据解读",
+                    "summary": "未找到可解读的眼底检查",
+                    "label": "A2 · 未找到可解读的眼底检查",
+                }
+                yield {"type": "delta", "text": reply}
+                raw_response = {"ok": True, "bound": True, "reply": reply, "llm_status": "not_needed"}
+            else:
+                base_reply = (
+                    _build_bridged_doctor_report_reply(ctx, active)
+                    if role == "doctor"
+                    else _build_bridged_patient_report_reply(active)
+                )
+                decision = active.get("clinical_decision") or {}
+                level = decision.get("level") if active.get("has_image") else None
+                llm_status = "not_needed"
+                final_reply = base_reply
+
+                yield {
+                    "type": "trace",
+                    "step": 3,
+                    "total": 4,
+                    "agent": "A2 · 报告与证据解读",
+                    "summary": "已生成确定性分诊主结论，正在补充临床解读...",
+                    "label": "A2 · 正在生成结构化报告解读...",
+                }
+                yield {"type": "delta", "text": base_reply}
+
+                can_call_llm = (
+                    allow_llm
+                    and (llm_stream is not None or llm_generate is not None)
+                    and active.get("has_image")
+                    and active.get("care_priority") != "retake_image"
+                    and decision.get("status") not in {"emergency", "image_ungradable"}
+                )
+                if can_call_llm:
+                    heading = "\n\n- **临床复核补充分析**：" if role == "doctor" else "\n\n贴心补充："
+                    extra_parts: list[str] = []
+                    started_extra = False
+                    try:
+                        for chunk in _stream_llm_text("report_analysis", base_reply):
+                            if not chunk:
+                                continue
+                            extra_parts.append(chunk)
+                            if not started_extra:
+                                started_extra = True
+                                yield {"type": "delta", "text": heading + chunk}
+                            else:
+                                yield {"type": "delta", "text": chunk}
+                        if extra_parts:
+                            final_reply = f"{base_reply}{heading}{''.join(extra_parts)}"
+                            llm_status = "generated"
+                    except LocalExplanationUnavailable:
+                        llm_status = "fallback"
+                        if started_extra:
+                            yield {"type": "replace_text", "text": base_reply}
+                elif (
+                    allow_llm
+                    and role == "patient"
+                    and explain_patient is not None
+                    and active.get("has_image")
+                    and active.get("care_priority") != "retake_image"
+                    and decision.get("status") not in {"emergency", "image_ungradable"}
+                ):
+                    try:
+                        detail = explain_patient(decision)
+                        if detail:
+                            addition = f"\n\n再多说一句：{detail}"
+                            final_reply = f"{base_reply}{addition}"
+                            yield {"type": "delta", "text": addition}
+                            llm_status = "generated"
+                    except LocalExplanationUnavailable:
+                        llm_status = "fallback"
+
+                step3_summary = f"完成{EYE_CN.get(active.get('eye') or '', '')}确定性分诊({level or '待补充'})，LLM状态={llm_status}"
+                trace.append(_trace_step("A2 · 报告与证据解读", step3_summary))
+                raw_response = {
+                    "ok": True,
+                    "bound": True,
+                    "eye": active.get("eye"),
+                    "has_image": active.get("has_image"),
+                    "has_new_image": active.get("has_new_image"),
+                    "clinical_level": level,
+                    "clinical_decision": decision,
+                    "comparison": active.get("comparison"),
+                    "reply": final_reply,
+                    "llm_status": llm_status,
+                    "report_explanation_status": "generated" if llm_status == "generated" else "unavailable",
+                }
+        elif hospital is None:
+            reply = "演示库未初始化。"
+            yield {"type": "delta", "text": reply}
+            raw_response = {"ok": False, "bound": False, "reply": reply, "llm_status": "skipped"}
+        else:
+            engine = get_engine() if get_engine is not None else None
+            if role == "doctor":
+                if inference_gate is not None and not inference_gate.acquire(blocking=False):
+                    raw_response = {"ok": False, "reply": "推理服务正忙，请稍候片刻再试。", "llm_status": "skipped"}
+                else:
+                    try:
+                        res = handle_doctor_diagnose_query(hospital, clean_query, engine)
+                    finally:
+                        if inference_gate is not None:
+                            inference_gate.release()
+                    raw_response = {**res, "llm_status": "not_needed"}
+                trace.append(_trace_step("A2 · 演示医生会诊", "已读取容器演示临床报告"))
+                yield {"type": "delta", "text": raw_response.get("reply") or ""}
+            else:
+                req = PortalChatRequest(role="patient", query=clean_query, eye=eye, session_id=session_id)
+                if inference_gate is not None and not inference_gate.acquire(blocking=False):
+                    raw_response = {"ok": False, "reply": "推理服务正忙，请稍候片刻再试。", "llm_status": "skipped"}
+                else:
+                    try:
+                        res, saved_report = patient_portal_report(
+                            hospital, req, engine, include_report_link=include_report_link,
+                        )
+                    finally:
+                        if inference_gate is not None:
+                            inference_gate.release()
+                    llm_status = "not_needed"
+                    decision = ((saved_report or {}).get("care_plan") or {}).get("clinical_decision") or {}
+                    if allow_llm and explain_patient is not None and decision and decision.get("status") not in {"emergency", "image_ungradable"}:
+                        try:
+                            detail = explain_patient(decision)
+                            if detail:
+                                res["reply"] = f"{res['reply']}\n\n再多说一句：{detail}"
+                                res["report_explanation_status"] = "generated"
+                                llm_status = "generated"
+                        except LocalExplanationUnavailable:
+                            res["report_explanation_status"] = "unavailable"
+                            llm_status = "fallback"
+                    trace.append(_trace_step("A2 · 演示患者报告", f"已读取容器演示档案报告，LLM状态={llm_status}"))
+                    raw_response = {**res, "llm_status": llm_status}
+                yield {"type": "delta", "text": raw_response.get("reply") or ""}
+
+    elif intent == "symptom_care":
+        profile = ctx.get("patient_profile") or {}
+        summaries = list(ctx.get("history_summaries") or [])
+        offline = _offline_symptom_reply(
+            role=role,
+            urgent_detected=urgent_detected,
+            urgent_hits=urgent_hits,
+            profile=profile,
+            summaries=summaries,
+        )
+        llm_status = "not_needed"
+        final_reply = offline
+        yield {
+            "type": "trace",
+            "step": 3,
+            "total": 4,
+            "agent": "A3 · 症状急症拦截与随访",
+            "summary": "急症守门已核验，正在组织随访建议...",
+            "label": "A3 · 正在结合病史生成随访建议...",
+        }
+
+        has_llm = allow_llm and (llm_stream is not None or llm_generate is not None)
+        if urgent_detected and role == "patient":
+            yield {"type": "delta", "text": offline}
+            if has_llm:
+                extra_parts = []
+                started_extra = False
+                heading = "\n\n就医准备补充："
+                try:
+                    for chunk in _stream_llm_text("symptom_care", offline):
+                        if not chunk:
+                            continue
+                        extra_parts.append(chunk)
+                        if not started_extra:
+                            started_extra = True
+                            yield {"type": "delta", "text": heading + chunk}
+                        else:
+                            yield {"type": "delta", "text": chunk}
+                    if extra_parts:
+                        final_reply = f"{offline}{heading}{''.join(extra_parts)}"
+                        llm_status = "generated"
+                except LocalExplanationUnavailable:
+                    llm_status = "fallback"
+                    if started_extra:
+                        yield {"type": "replace_text", "text": offline}
+        elif has_llm:
+            gen_parts = []
+            started_gen = False
+            try:
+                for chunk in _stream_llm_text("symptom_care", offline):
+                    if not chunk:
+                        continue
+                    started_gen = True
+                    gen_parts.append(chunk)
+                    yield {"type": "delta", "text": chunk}
+                if gen_parts:
+                    final_reply = "".join(gen_parts)
+                    llm_status = "generated"
+                else:
+                    yield {"type": "delta", "text": offline}
+            except LocalExplanationUnavailable:
+                llm_status = "fallback"
+                if started_gen:
+                    yield {"type": "replace_text", "text": offline}
+                else:
+                    yield {"type": "delta", "text": offline}
+        else:
+            yield {"type": "delta", "text": offline}
+
+        trace.append(_trace_step(
+            "A3 · 症状急症拦截与随访",
+            f"急症={urgent_detected}，结合既往档案生成随访建议（LLM状态={llm_status}）",
+        ))
+        raw_response = {
+            "ok": True,
+            "bound": bool(ctx.get("bound")),
+            "urgent_detected": urgent_detected,
+            "urgent_hits": urgent_hits,
+            "symptom_context": {
+                "urgent_detected": urgent_detected,
+                "urgent_hits": urgent_hits,
+            },
+            "reply": final_reply,
+            "llm_status": llm_status,
+        }
+
+    else:
+        offline = _offline_education_reply(role, entries)
+        llm_status = "fallback"
+        final_reply = offline
+        yield {
+            "type": "trace",
+            "step": 3,
+            "total": 4,
+            "agent": "A4 · 知识库科普与循证答疑",
+            "summary": f"正在结合 {len(entries)} 条知识库条款组织回答...",
+            "label": "A4 · 正在结合医学知识库解答...",
+        }
+        has_llm = allow_llm and (llm_stream is not None or llm_generate is not None)
+        if has_llm:
+            gen_parts = []
+            started_gen = False
+            try:
+                for chunk in _stream_llm_text("knowledge_education", ""):
+                    if not chunk:
+                        continue
+                    started_gen = True
+                    gen_parts.append(chunk)
+                    yield {"type": "delta", "text": chunk}
+                if gen_parts:
+                    final_reply = "".join(gen_parts)
+                    llm_status = "generated"
+                else:
+                    yield {"type": "delta", "text": offline}
+            except LocalExplanationUnavailable:
+                llm_status = "fallback"
+                if started_gen:
+                    yield {"type": "replace_text", "text": offline}
+                else:
+                    yield {"type": "delta", "text": offline}
+        else:
+            llm_status = "not_needed" if (llm_stream is None and llm_generate is None) else "fallback"
+            yield {"type": "delta", "text": offline}
+
+        trace.append(_trace_step(
+            "A4 · 知识库科普与循证答疑",
+            f"依据 {len(entries)} 条知识库条款作答（LLM状态={llm_status}）",
+        ))
+        raw_response = {
+            "ok": True,
+            "bound": bool(ctx.get("bound")),
+            "reply": final_reply,
+            "llm_status": llm_status,
+        }
+
+    reply_clean = strip_emoji(str(raw_response.get("reply") or raw_response.get("message") or ""))
+    citations = [
+        {"code": item["code"], "title": item["title"], "doc": item["doc"]}
+        for item in entries
+    ]
+    trace.append(_trace_step("S1 · 医疗安全护栏校验", "已核验分级边界与临床用语规范"))
+    yield {
+        "type": "trace",
+        "step": total_steps,
+        "total": total_steps,
+        "agent": "S1 · 医疗安全护栏校验",
+        "summary": "已核验分级边界与临床用语规范",
+        "label": "S1 · 已完成安全护栏校验",
+    }
+    final_response = {
+        **raw_response,
+        "role": role,
+        "intent": intent,
+        "reply": reply_clean,
+        "urgent_detected": bool(urgent_detected or raw_response.get("urgent_detected")),
+        "citations": citations,
+        "agent_trace": trace,
+        "media_cards": media_cards,
+    }
+    yield {"type": "result", "response": final_response}

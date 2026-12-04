@@ -243,6 +243,16 @@ def _compute_eye_comparison(prev_report: dict[str, Any] | None, curr_screening: 
         trend = "stable"
         patient_note = "和上一次检查相比，眼底整体表现基本保持稳定，没有出现明显的新增波动，按医生建议的节奏定期复查就好。"
         doctor_note = f"与前次同眼记录（{prev_report['analyzed_utc'][:10]}）相比，糖网分级保持 {curr_grade} 级，筛查特征整体平稳。"
+
+    prev_burden = (prev_scr.get("visual_report") or {}).get("lesion_metrics") or {}
+    curr_burden = (curr_screening.get("visual_report") or {}).get("lesion_metrics") or {}
+    if prev_burden.get("available") and curr_burden.get("available"):
+        p_perm = float(prev_burden.get("total_permille") or 0.0)
+        c_perm = float(curr_burden.get("total_permille") or 0.0)
+        if p_perm > 0 or c_perm > 0:
+            doctor_note += f" 四类病灶候选面积占比由 {p_perm:.2f}‰ 变化为 {c_perm:.2f}‰。"
+            if c_perm < p_perm * 0.85 and p_perm > 0:
+                patient_note += " 病灶区域范围也比上一次有所缩小。"
     return {
         "previous_report_id": prev_report["report_id"],
         "previous_analyzed_utc": prev_report["analyzed_utc"],
@@ -325,6 +335,19 @@ class HospitalSystemStore:
                 CREATE TABLE IF NOT EXISTS his_sessions (
                     role_channel TEXT PRIMARY KEY,
                     active_phone TEXT NOT NULL,
+                    updated_utc TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS his_knowledge_entries (
+                    code TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    keywords_json TEXT NOT NULL DEFAULT '[]',
+                    patient_content TEXT NOT NULL,
+                    clinical_content TEXT NOT NULL,
+                    videos_json TEXT NOT NULL DEFAULT '[]',
+                    articles_json TEXT NOT NULL DEFAULT '[]',
+                    source_meta_json TEXT NOT NULL DEFAULT '{}',
+                    created_by TEXT NOT NULL DEFAULT 'agent',
                     updated_utc TEXT NOT NULL
                 );
                 """
@@ -725,15 +748,31 @@ class HospitalSystemStore:
     def get_report(self, report_id: str) -> dict[str, Any] | None:
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", report_id):
             return None
+        from backend.clinical.extended_metrics import build_extended_ophthalmic_insights
+
         with self._lock:
             conn = self._conn()
             row = conn.execute("SELECT * FROM his_reports WHERE report_id = ?", (report_id,)).fetchone()
             if row is None:
                 return None
             p = conn.execute("SELECT * FROM his_patients WHERE phone = ?", (row["phone"],)).fetchone()
+            other_eye = "right" if row["eye"] == "left" else ("left" if row["eye"] == "right" else None)
+            other_row = None
+            if other_eye:
+                other_row = conn.execute(
+                    "SELECT screening_json FROM his_reports WHERE phone = ? AND eye = ? ORDER BY analyzed_utc DESC LIMIT 1",
+                    (row["phone"], other_eye),
+                ).fetchone()
         data = dict(row)
         data["patient"] = dict(p) if p else {}
         data["screening"] = json.loads(data.pop("screening_json"))
+        contralateral_scr = json.loads(other_row["screening_json"]) if other_row else None
+        data["extended_findings"] = build_extended_ophthalmic_insights(
+            data["screening"],
+            patient_profile=data["patient"],
+            eye=data.get("eye"),
+            contralateral_screening=contralateral_scr,
+        )
         data["care_plan"] = _read_report_care(row, data["patient"], data["screening"])
         del data["care_plan_json"]
         data["care_priority"] = data["care_plan"]["care_priority"]
@@ -1011,3 +1050,116 @@ class HospitalSystemStore:
             hospital_record={**report, "has_original": (folder / "original.jpg").is_file()},
             report_explanation_label=report_explanation_label,
         )
+
+    def _row_to_knowledge_entry(self, row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "code": str(row["code"]),
+            "title": str(row["title"]),
+            "category": str(row["category"]),
+            "keywords": json.loads(row["keywords_json"] or "[]"),
+            "patient_content": str(row["patient_content"]),
+            "clinical_content": str(row["clinical_content"]),
+            "videos": json.loads(row["videos_json"] or "[]"),
+            "articles": json.loads(row["articles_json"] or "[]"),
+            "source_meta": json.loads(row["source_meta_json"] or "{}"),
+            "created_by": str(row["created_by"] or "agent"),
+            "updated_utc": str(row["updated_utc"]),
+            "is_custom": True,
+        }
+
+    def list_custom_knowledge(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn().execute(
+                """
+                SELECT code, title, category, keywords_json, patient_content,
+                       clinical_content, videos_json, articles_json, source_meta_json,
+                       created_by, updated_utc
+                FROM his_knowledge_entries
+                ORDER BY updated_utc DESC, code ASC
+                """
+            ).fetchall()
+            return [self._row_to_knowledge_entry(row) for row in rows]
+
+    def upsert_custom_knowledge(self, entry: dict[str, Any]) -> dict[str, Any]:
+        raw_code = str(entry.get("code") or "").strip().upper()
+        if not raw_code:
+            raw_code = f"SRC_AGENT_{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}_{uuid.uuid4().hex[:4].upper()}"
+        if not raw_code.startswith("SRC_AGENT_"):
+            raw_code = f"SRC_AGENT_{re.sub(r'[^A-Z0-9_]+', '_', raw_code).strip('_') or uuid.uuid4().hex[:6].upper()}"
+
+        title = str(entry.get("title") or "").strip()
+        if not title:
+            raise ValueError("知识条目缺少标题。")
+        category = str(entry.get("category") or "general").strip().lower() or "general"
+        keywords = [str(k).strip() for k in (entry.get("keywords") or []) if str(k).strip()][:12]
+        patient_content = str(entry.get("patient_content") or "").strip()
+        clinical_content = str(entry.get("clinical_content") or "").strip()
+        if not patient_content and not clinical_content:
+            raise ValueError("患者端与医生端科普/临床内容不能同时为空。")
+        if not patient_content:
+            patient_content = clinical_content
+        if not clinical_content:
+            clinical_content = patient_content
+
+        videos = list(entry.get("videos") or [])[:4]
+        articles = list(entry.get("articles") or [])[:4]
+        source_meta = dict(entry.get("source_meta") or {})
+        created_by = str(entry.get("created_by") or "agent").strip() or "agent"
+        now_utc = datetime.now(timezone.utc).isoformat()
+
+        with self._lock:
+            conn = self._conn()
+            conn.execute(
+                """
+                INSERT INTO his_knowledge_entries (
+                    code, title, category, keywords_json, patient_content, clinical_content,
+                    videos_json, articles_json, source_meta_json, created_by, updated_utc
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(code) DO UPDATE SET
+                    title = excluded.title,
+                    category = excluded.category,
+                    keywords_json = excluded.keywords_json,
+                    patient_content = excluded.patient_content,
+                    clinical_content = excluded.clinical_content,
+                    videos_json = excluded.videos_json,
+                    articles_json = excluded.articles_json,
+                    source_meta_json = excluded.source_meta_json,
+                    created_by = excluded.created_by,
+                    updated_utc = excluded.updated_utc
+                """,
+                (
+                    raw_code,
+                    title,
+                    category,
+                    json.dumps(keywords, ensure_ascii=False),
+                    patient_content,
+                    clinical_content,
+                    json.dumps(videos, ensure_ascii=False),
+                    json.dumps(articles, ensure_ascii=False),
+                    json.dumps(source_meta, ensure_ascii=False),
+                    created_by,
+                    now_utc,
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                """
+                SELECT code, title, category, keywords_json, patient_content,
+                       clinical_content, videos_json, articles_json, source_meta_json,
+                       created_by, updated_utc
+                FROM his_knowledge_entries WHERE code = ?
+                """,
+                (raw_code,),
+            ).fetchone()
+            return self._row_to_knowledge_entry(row)
+
+    def delete_custom_knowledge(self, code: str) -> bool:
+        target = str(code or "").strip().upper()
+        if not target.startswith("SRC_AGENT_"):
+            raise ValueError("内置医学指南条目受保护，仅支持删除 Agent 自主整理条目（SRC_AGENT_*）。")
+        with self._lock:
+            conn = self._conn()
+            cur = conn.execute("DELETE FROM his_knowledge_entries WHERE code = ?", (target,))
+            conn.commit()
+            return cur.rowcount > 0

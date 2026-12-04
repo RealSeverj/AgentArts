@@ -15,6 +15,8 @@ export const appState = reactive({
   llmLabel: "",
   backend: "local",
   patientPhone: localStorage.getItem("retina_patient_phone") || "",
+  activePatientPhone: localStorage.getItem("retina_active_phone") || "",
+  doctorAssistantOpen: false,
   sessionIds: {
     patient_cloud: makeSessionId(),
     patient_local: makeSessionId(),
@@ -50,9 +52,24 @@ export function setPatientPhone(phone) {
   appState.patientPhone = clean;
   if (clean) {
     localStorage.setItem("retina_patient_phone", clean);
+    setActivePatientPhone(clean);
   } else {
     localStorage.removeItem("retina_patient_phone");
   }
+}
+
+export function setActivePatientPhone(phone) {
+  const clean = (phone || "").trim();
+  appState.activePatientPhone = clean;
+  if (clean) {
+    localStorage.setItem("retina_active_phone", clean);
+  } else {
+    localStorage.removeItem("retina_active_phone");
+  }
+}
+
+export function withViewTransition(callback) {
+  return callback();
 }
 
 export function openReportPreview(url, title = "眼健康检查报告") {

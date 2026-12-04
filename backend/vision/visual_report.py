@@ -117,6 +117,8 @@ def _draw_masks(image, masks, colors, anatomy=False):
 
 
 def _comparison(image, response, sha):
+    from backend.clinical.extended_metrics import compute_lesion_burden
+
     reference_grade = 3 if sha == REFERENCE_SHA and image.size == (4288, 2848) else None
     pred = _predict_masks(image)
     if isinstance(pred, dict):
@@ -125,20 +127,25 @@ def _comparison(image, response, sha):
                 and all(isinstance(m, Image.Image) and m.mode == "L" and m.size == image.size
                         and sum(m.histogram()[1:255]) == 0 for m in pm.values())):
             overlay, legend = _draw_masks(image, pm, LESIONS)
+            lesion_metrics = compute_lesion_burden(pm)
             if legend:
                 return overlay, dict(kind="model_candidates", localization_status="localized",
                                      source_label=str(pred["source_label"]), legend=legend, reference_grade=reference_grade,
+                                     lesion_metrics=lesion_metrics,
                                      candidate_status="candidates_present",
                                      note="着色范围为分割模型提示的候选病灶，供医生与原图对照复核。覆盖范围限于微动脉瘤、出血、硬性渗出和软性渗出。")
             return image, dict(kind="no_candidates", localization_status="unavailable",
                                source_label=str(pred["source_label"]), legend=[], reference_grade=reference_grade,
+                               lesion_metrics=lesion_metrics,
                                candidate_status="no_candidates",
                                note="本次病灶定位已运行，四类范围内未产生可绘制的候选区。仍需医生阅片。")
     masks = _reference_masks(sha, image.size)
     if masks:
         overlay, legend = _draw_masks(image, masks, LESIONS)
+        lesion_metrics = compute_lesion_burden(masks)
         return overlay, dict(kind="expert_reference", localization_status="lesion_reference",
                              source_label="IDRiD 公开病例 · 数据集专家标注", legend=legend,
+                             lesion_metrics=lesion_metrics,
                              reference_grade=reference_grade, candidate_status="reference_only",
                              note="本次未获得分割模型的定位结果。右图供教学对照，着色范围来自该病例的公开专家标注。")
     anatomy = _anatomy_masks(response, image.size)

@@ -5,6 +5,7 @@ from contextlib import closing
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 import json
 import re
+from typing import Iterator
 
 from backend.clinical.clinical_referral import RULES
 from backend.clinical.report_language import CLINICAL_EVIDENCE
@@ -445,7 +446,7 @@ class MaaSReportExplainer:
             analysis = _verified_analysis(reply, focused, primary_id)
         return {"model": MAAS_MODEL, "explanation": analysis, "analysis": analysis, "analysis_mode": "generated"}
 
-    def generate_agent_reply(
+    def _build_agent_chat_messages(
         self,
         *,
         role: str,
@@ -454,11 +455,8 @@ class MaaSReportExplainer:
         clinical_context: dict | None = None,
         knowledge_entries: list[dict] | None = None,
         base_reply: str = "",
-    ) -> str:
-        """Generate a role-aligned, knowledge-grounded reply for the clinical multi-agent graph."""
-        if not self.is_available():
-            raise LocalExplanationUnavailable("华为云 MaaS 未配置密钥。")
-
+    ) -> list[dict]:
+        """Build system and user messages shared by sync and streaming agent replies."""
         common_rules = (
             "严禁使用任何 emoji 表情符号。"
             "严禁擅自下确诊结论，严禁开具具体药物剂量、注射或手术治疗方案，严禁改写已有分期、L0至L4转诊级别或复查时限。"
@@ -505,16 +503,39 @@ class MaaSReportExplainer:
             ],
             "确定性主干摘要": base_reply[:600] if base_reply else "",
         }
+        return [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+        ]
+
+    def generate_agent_reply(
+        self,
+        *,
+        role: str,
+        intent: str,
+        user_query: str,
+        clinical_context: dict | None = None,
+        knowledge_entries: list[dict] | None = None,
+        base_reply: str = "",
+    ) -> str:
+        """Generate a role-aligned, knowledge-grounded reply for the clinical multi-agent graph."""
+        if not self.is_available():
+            raise LocalExplanationUnavailable("华为云 MaaS 未配置密钥。")
+
         payload = {
             "model": MAAS_MODEL,
             "stream": False,
             "temperature": 0.2,
             "max_tokens": 480,
             "thinking": {"type": "disabled"},
-            "messages": [
-                {"role": "system", "content": sys_prompt},
-                {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
-            ],
+            "messages": self._build_agent_chat_messages(
+                role=role,
+                intent=intent,
+                user_query=user_query,
+                clinical_context=clinical_context,
+                knowledge_entries=knowledge_entries,
+                base_reply=base_reply,
+            ),
         }
         reply = self._request_analysis(payload, timeout=25)
         try:
@@ -531,3 +552,84 @@ class MaaSReportExplainer:
         if not 12 <= len(cleaned) <= 1600 or _AGENT_FORBIDDEN.search(cleaned):
             raise LocalExplanationUnavailable("华为云 MaaS 返回内容未通过安全边界校验。")
         return cleaned
+
+    def stream_agent_reply(
+        self,
+        *,
+        role: str,
+        intent: str,
+        user_query: str,
+        clinical_context: dict | None = None,
+        knowledge_entries: list[dict] | None = None,
+        base_reply: str = "",
+    ) -> Iterator[str]:
+        """Stream incremental text chunks from Huawei Cloud MaaS DeepSeek."""
+        if not self.is_available():
+            raise LocalExplanationUnavailable("华为云 MaaS 未配置密钥。")
+
+        payload = {
+            "model": MAAS_MODEL,
+            "stream": True,
+            "temperature": 0.2,
+            "max_tokens": 480,
+            "thinking": {"type": "disabled"},
+            "messages": self._build_agent_chat_messages(
+                role=role,
+                intent=intent,
+                user_query=user_query,
+                clinical_context=clinical_context,
+                knowledge_entries=knowledge_entries,
+                base_reply=base_reply,
+            ),
+        }
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+        }
+
+        accumulated: list[str] = []
+        total_bytes = 0
+        try:
+            with closing(HTTPSConnection(MAAS_HOST, timeout=30)) as conn:
+                conn.request("POST", MAAS_PATH, body=body, headers=headers)
+                resp = conn.getresponse()
+                if resp.status in {401, 403}:
+                    raise LocalExplanationUnavailable("华为云 MaaS 鉴权未通过，请检查 API 密钥和模型权限。")
+                if resp.status != 200:
+                    raise LocalExplanationUnavailable(f"华为云 MaaS 解读服务返回 HTTP {resp.status}，请重试。")
+
+                while True:
+                    raw_line = resp.readline()
+                    if not raw_line:
+                        break
+                    total_bytes += len(raw_line)
+                    if total_bytes > MAX_RESPONSE_BYTES * 8:
+                        raise LocalExplanationUnavailable("华为云 MaaS 流式响应超出长度限制。")
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line or line.startswith(":") or not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk_obj = json.loads(data_str)
+                    except ValueError:
+                        continue
+                    choices = chunk_obj.get("choices") or []
+                    if not choices:
+                        continue
+                    delta = choices[0].get("delta") or {}
+                    piece = delta.get("content")
+                    if isinstance(piece, str) and piece:
+                        accumulated.append(piece)
+                        yield piece
+        except LocalExplanationUnavailable:
+            raise
+        except (OSError, HTTPException, ValueError, RecursionError) as error:
+            raise LocalExplanationUnavailable("暂时无法连接华为云 MaaS 流式解读服务，请重试。") from error
+
+        full_text = "".join(accumulated).strip()
+        if not 12 <= len(full_text) <= 2000 or _AGENT_FORBIDDEN.search(full_text):
+            raise LocalExplanationUnavailable("华为云 MaaS 返回内容未通过安全边界校验。")

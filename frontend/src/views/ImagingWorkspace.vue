@@ -1,23 +1,23 @@
 <script setup>
 import { onMounted, reactive, ref } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import {
   Camera,
-  Home,
   Stethoscope,
   Search,
   Upload,
   CheckCircle2,
   Clock,
   FileText,
-  ArrowRight,
+  HeartHandshake,
 } from "lucide-vue-next";
 import { getPatientOverview, listPatients, uploadHospitalImage } from "../api/portal";
-import { openReportPreview } from "../composables/useAppState";
+import { openReportPreview, setActivePatientPhone, setPatientPhone } from "../composables/useAppState";
 import { normalizeLocalReportUrl } from "../utils/safeMarkdown";
+import OpticalLoader from "../components/ui/OpticalLoader.vue";
 import AppSelect from "../components/ui/AppSelect.vue";
-import SystemStatusPopover from "../components/ui/SystemStatusPopover.vue";
 
+const route = useRoute();
 const router = useRouter();
 const patients = ref([]);
 const phone = ref("13800138001");
@@ -28,6 +28,7 @@ const chronicHistory = ref("2型糖尿病8年，高血压5年");
 const eyeHistory = ref("半年前左眼曾查出中度糖网");
 const overview = ref(null);
 const lookupTip = ref("");
+const initialLoading = ref(true);
 
 const genderOptions = [
   { value: "男", label: "男" },
@@ -36,7 +37,7 @@ const genderOptions = [
 ];
 
 const sourceOptions = [
-  { value: "upload", label: "上传本机眼底彩色照片", hint: "支持 JPEG / PNG / WEBP" },
+  { value: "upload", label: "上传本机眼底彩色照片", hint: "支持 JPEG / PNG / WEBP（可拖拽文件）" },
   { value: "sample", label: "使用校准测试样片", hint: "快速验证拍片与推理流程" },
 ];
 
@@ -52,6 +53,7 @@ const slots = reactive({
     note: "门诊眼科拍片室左眼采集",
     b64: "",
     preview: "",
+    dragOver: false,
     busy: false,
     msg: { type: "", text: "" },
   },
@@ -61,6 +63,7 @@ const slots = reactive({
     note: "门诊眼科拍片室右眼采集",
     b64: "",
     preview: "",
+    dragOver: false,
     busy: false,
     msg: { type: "", text: "" },
   },
@@ -74,6 +77,7 @@ async function lookup(target = phone.value) {
   const clean = (target || "").trim();
   if (!clean) return;
   phone.value = clean;
+  setActivePatientPhone(clean);
   const data = await getPatientOverview(clean);
   if (data) {
     overview.value = data;
@@ -90,17 +94,27 @@ async function lookup(target = phone.value) {
   }
 }
 
-function onFileSelected(eyeKey, event) {
-  const file = event.target.files?.[0];
+function readImageFile(eyeKey, file) {
   if (!file) return;
   const reader = new FileReader();
   reader.onload = () => {
     const res = String(reader.result || "");
+    slots[eyeKey].source = "upload";
     slots[eyeKey].b64 = res;
     slots[eyeKey].preview = res;
     slots[eyeKey].msg = { type: "", text: "" };
   };
   reader.readAsDataURL(file);
+}
+
+function onFileSelected(eyeKey, event) {
+  readImageFile(eyeKey, event.target.files?.[0]);
+}
+
+function onFileDrop(eyeKey, event) {
+  slots[eyeKey].dragOver = false;
+  const file = event.dataTransfer?.files?.[0];
+  if (file) readImageFile(eyeKey, file);
 }
 
 async function syncEye(eyeKey) {
@@ -135,6 +149,7 @@ async function syncEye(eyeKey) {
       return;
     }
     overview.value = data.overview;
+    setActivePatientPhone(phone.value.trim());
     slot.msg = { type: "ok", text: "已成功同步至院内 PACS 待分析队列。" };
     await loadSeeds();
   } catch {
@@ -144,62 +159,48 @@ async function syncEye(eyeKey) {
   }
 }
 
+function goDoctorWithPatient() {
+  setActivePatientPhone(phone.value);
+  router.push({ path: "/doctor", query: { phone: phone.value } });
+}
+
+function goPatientWithCurrent() {
+  setPatientPhone(phone.value);
+  router.push("/patient");
+}
+
 onMounted(async () => {
-  await loadSeeds();
-  await lookup(phone.value);
+  initialLoading.value = true;
+  try {
+    await loadSeeds();
+    const qPhone = typeof route.query.phone === "string" ? route.query.phone : "";
+    await lookup(qPhone || phone.value);
+  } finally {
+    initialLoading.value = false;
+  }
 });
 </script>
 
 <template>
-  <div class="min-h-screen bg-cream-canvas">
-    <!-- Top Header -->
-    <header class="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-line-warm bg-card-warm/95 px-4 py-3 backdrop-blur-md sm:px-6">
-      <div class="flex items-center gap-3">
-        <button
-          type="button"
-          class="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-oat-low text-ink-muted hover:bg-oat-surface hover:text-ink-main"
-          aria-label="返回入口首页"
-          @click="router.push('/')"
-        >
-          <Home class="h-4 w-4" />
-        </button>
-        <div class="flex items-center gap-2.5">
-          <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-apricot-soft text-apricot-700">
-            <Camera class="h-5 w-5" />
-          </div>
-          <div>
-            <h1 class="text-sm font-bold text-ink-main">医院眼科拍片室 · 双目影像采集终端</h1>
-            <p class="hidden text-[11px] text-ink-muted sm:block">患者建档与左/右眼底采集，一键同步至院内 PACS 阅片队列</p>
-          </div>
-        </div>
-      </div>
-
-      <div class="flex items-center gap-2">
-        <button
-          type="button"
-          class="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-sage-soft px-3.5 text-xs font-bold text-sage-800 transition-colors hover:bg-sage-600 hover:text-white"
-          @click="router.push({ path: '/doctor', query: { phone } })"
-        >
-          <Stethoscope class="h-3.5 w-3.5" />
-          <span>前往医生阅片台</span>
-          <ArrowRight class="h-3.5 w-3.5" />
-        </button>
-        <SystemStatusPopover />
-      </div>
-    </header>
+  <div class="stable-scroll relative h-full overflow-y-auto bg-cream-canvas">
+    <OpticalLoader
+      :visible="initialLoading"
+      label="正在连接医院拍片室采集终端..."
+      sublabel="初始化 PACS 同步队列与受检者建档信息"
+    />
 
     <main class="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
       <!-- Patient Identity & Quick Registration Card -->
-      <section class="rounded-[28px] border border-line-warm bg-card-warm p-6 shadow-xs">
+      <section class="m3-surface rounded-[28px] p-6">
         <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <h2 class="text-base font-bold text-ink-main">1. 受检者身份核验与建档</h2>
+          <h1 class="text-base font-bold text-ink-main">1. 受检者身份核验与建档</h1>
           <div class="flex flex-wrap items-center gap-1.5">
             <span class="text-xs text-ink-subtle">快速切换档案：</span>
             <button
               v-for="p in patients"
               :key="p.phone"
               type="button"
-              class="rounded-full border px-3 py-1 text-xs font-medium transition-colors"
+              class="m3-pressable rounded-full border px-3 py-1 text-xs font-medium transition-colors"
               :class="
                 phone === p.phone
                   ? 'border-sage-600 bg-sage-soft text-sage-800 font-semibold'
@@ -219,7 +220,7 @@ onMounted(async () => {
               <input id="capPhone" v-model="phone" type="tel" class="m3-field flex-1" />
               <button
                 type="button"
-                class="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-2xl bg-oat-surface px-3.5 text-xs font-bold text-ink-main hover:bg-oat-hover"
+                class="m3-pressable inline-flex min-h-11 shrink-0 items-center gap-1 rounded-2xl bg-oat-surface px-3.5 text-xs font-bold text-ink-main hover:bg-oat-hover"
                 @click="lookup(phone)"
               >
                 <Search class="h-3.5 w-3.5" />
@@ -258,18 +259,23 @@ onMounted(async () => {
         </p>
       </section>
 
-      <!-- Dual Eye Capture Slots -->
+      <!-- Dual Eye Optical Viewfinder Capture Slots -->
       <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
         <section
           v-for="eyeKey in ['left', 'right']"
           :key="eyeKey"
-          class="flex flex-col justify-between rounded-[28px] border border-line-warm bg-card-warm p-6 shadow-xs"
+          class="m3-surface flex flex-col justify-between rounded-[28px] p-6"
         >
           <div class="space-y-4">
             <div class="flex items-center justify-between border-b border-line-subtle pb-3">
-              <h2 class="text-base font-bold text-ink-main">
-                {{ eyeKey === "left" ? "左眼采集槽（OS）" : "右眼采集槽（OD）" }}
-              </h2>
+              <div class="flex items-center gap-2">
+                <span class="flex h-8 w-8 items-center justify-center rounded-xl bg-apricot-tint text-apricot-700">
+                  <Camera class="h-4 w-4" />
+                </span>
+                <h2 class="text-base font-bold text-ink-main">
+                  {{ eyeKey === "left" ? "左眼采集舱（OS）" : "右眼采集舱（OD）" }}
+                </h2>
+              </div>
               <span
                 v-if="(overview?.pending_eyes || []).includes(eyeKey)"
                 class="inline-flex items-center gap-1 rounded-full bg-apricot-soft px-2.5 py-0.5 text-xs font-bold text-apricot-700"
@@ -277,6 +283,62 @@ onMounted(async () => {
                 <Clock class="h-3 w-3" />
                 已有待分析新片
               </span>
+            </div>
+
+            <!-- Optical Circular Retinal Viewfinder -->
+            <div
+              class="relative flex flex-col items-center justify-center rounded-3xl border-2 border-dashed p-5 transition-colors"
+              :class="
+                slots[eyeKey].dragOver
+                  ? 'border-sage-600 bg-sage-tint/70'
+                  : 'border-line-warm bg-[#181715] text-white'
+              "
+              @dragover.prevent="slots[eyeKey].dragOver = true"
+              @dragleave.prevent="slots[eyeKey].dragOver = false"
+              @drop.prevent="onFileDrop(eyeKey, $event)"
+            >
+              <div
+                class="relative flex h-36 w-36 items-center justify-center overflow-hidden rounded-full border-2 border-white/20 bg-black shadow-inner"
+              >
+                <img
+                  v-if="slots[eyeKey].source === 'upload' && slots[eyeKey].preview"
+                  :src="slots[eyeKey].preview"
+                  :alt="`${eyeKey === 'left' ? '左眼' : '右眼'}待上传预览`"
+                  class="h-full w-full object-cover"
+                />
+                <div v-else class="px-4 text-center">
+                  <div
+                    class="mx-auto mb-1.5 h-10 w-10 rounded-full border border-apricot-500/50 bg-radial from-apricot-500/40 via-apricot-700/20 to-transparent"
+                    aria-hidden="true"
+                  />
+                  <p class="text-[11px] font-medium text-stone-300">
+                    {{
+                      slots[eyeKey].source === "sample"
+                        ? slots[eyeKey].sampleId === "idrid_03"
+                          ? "阳性糖网校准样片"
+                          : "常规复查校准样片"
+                        : "拖放或选择眼底照"
+                    }}
+                  </p>
+                </div>
+              </div>
+
+              <div v-if="slots[eyeKey].source === 'upload'" class="mt-3">
+                <label
+                  :for="`file-${eyeKey}`"
+                  class="m3-pressable inline-flex cursor-pointer items-center gap-2 rounded-full bg-white/15 px-4 py-1.5 text-xs font-semibold text-white backdrop-blur-xs hover:bg-white/25"
+                >
+                  <Upload class="h-3.5 w-3.5" />
+                  <span>{{ slots[eyeKey].preview ? "更换本机照片" : "选择或拖拽眼底照片" }}</span>
+                </label>
+                <input
+                  :id="`file-${eyeKey}`"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  class="sr-only"
+                  @change="onFileSelected(eyeKey, $event)"
+                />
+              </div>
             </div>
 
             <AppSelect
@@ -294,32 +356,6 @@ onMounted(async () => {
               :options="sampleOptions"
             />
 
-            <div
-              v-else
-              class="rounded-2xl border border-dashed border-[#CFC3B1] bg-cream-canvas p-4 text-center"
-            >
-              <label
-                :for="`file-${eyeKey}`"
-                class="inline-flex cursor-pointer items-center gap-2 rounded-full bg-oat-surface px-4 py-2 text-xs font-bold text-ink-main transition-colors hover:bg-sage-soft hover:text-sage-800"
-              >
-                <Upload class="h-4 w-4" />
-                <span>点击选择眼底照片（JPEG / PNG / WEBP）</span>
-              </label>
-              <input
-                :id="`file-${eyeKey}`"
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                class="sr-only"
-                @change="onFileSelected(eyeKey, $event)"
-              />
-              <img
-                v-if="slots[eyeKey].preview"
-                :src="slots[eyeKey].preview"
-                :alt="`${eyeKey === 'left' ? '左眼' : '右眼'}待上传预览`"
-                class="mx-auto mt-3 max-h-40 rounded-2xl object-contain"
-              />
-            </div>
-
             <div>
               <label :for="`note-${eyeKey}`" class="mb-1.5 block text-xs font-semibold text-ink-muted">采集备注</label>
               <input :id="`note-${eyeKey}`" v-model="slots[eyeKey].note" type="text" class="m3-field" />
@@ -330,7 +366,7 @@ onMounted(async () => {
             <button
               type="button"
               :disabled="slots[eyeKey].busy"
-              class="min-h-11 w-full rounded-2xl bg-sage-600 px-4 text-sm font-bold text-white transition-colors hover:bg-sage-700 disabled:opacity-55"
+              class="m3-pressable min-h-11 w-full rounded-2xl bg-sage-600 px-4 text-sm font-bold text-white hover:bg-sage-700 disabled:opacity-55"
               @click="syncEye(eyeKey)"
             >
               {{
@@ -340,27 +376,47 @@ onMounted(async () => {
               }}
             </button>
 
-            <p
-              v-if="slots[eyeKey].msg.text"
-              role="status"
-              class="rounded-2xl px-3.5 py-2 text-xs font-medium"
-              :class="
-                slots[eyeKey].msg.type === 'ok'
-                  ? 'bg-sage-tint text-sage-800'
-                  : 'bg-red-50 text-red-800'
-              "
-            >
-              {{ slots[eyeKey].msg.text }}
-            </p>
+            <Transition name="collapse-fade">
+              <div
+                v-if="slots[eyeKey].msg.text"
+                role="status"
+                class="rounded-2xl px-3.5 py-2.5 text-xs font-medium"
+                :class="
+                  slots[eyeKey].msg.type === 'ok'
+                    ? 'bg-sage-tint text-sage-800'
+                    : 'bg-red-50 text-red-800'
+                "
+              >
+                <p>{{ slots[eyeKey].msg.text }}</p>
+                <div v-if="slots[eyeKey].msg.type === 'ok'" class="mt-2 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 rounded-full bg-sage-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-sage-700"
+                    @click="goDoctorWithPatient"
+                  >
+                    <Stethoscope class="h-3 w-3" />
+                    <span>医生端立即分析</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1 text-[11px] font-bold text-sage-800 hover:bg-oat-low"
+                    @click="goPatientWithCurrent"
+                  >
+                    <HeartHandshake class="h-3 w-3" />
+                    <span>患者端查看解读</span>
+                  </button>
+                </div>
+              </div>
+            </Transition>
           </div>
         </section>
       </div>
 
       <!-- Synchronized PACS Table -->
-      <section class="rounded-[28px] border border-line-warm bg-card-warm p-6 shadow-xs">
+      <section class="m3-surface rounded-[28px] p-6">
         <div class="mb-4 flex items-center justify-between">
           <h2 class="text-base font-bold text-ink-main">2. 当前患者 PACS 同步记录</h2>
-          <span v-if="overview?.patient" class="text-xs text-ink-muted">
+          <span v-if="overview?.patient" class="tabular-nums text-xs text-ink-muted">
             {{ overview.patient.name }} · 共 {{ overview.images?.length || 0 }} 次拍摄
           </span>
         </div>
@@ -386,7 +442,7 @@ onMounted(async () => {
                 :key="im.image_id"
                 class="border-b border-line-subtle hover:bg-cream-canvas/60"
               >
-                <td class="px-4 py-3 whitespace-nowrap text-ink-muted">
+                <td class="tabular-nums px-4 py-3 whitespace-nowrap text-ink-muted">
                   {{ im.captured_utc?.slice(0, 19).replace("T", " ") }}
                 </td>
                 <td class="px-4 py-3 font-semibold text-ink-main">

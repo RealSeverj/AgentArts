@@ -93,6 +93,108 @@ def _clean_excerpt(text: str, limit: int = 460) -> str:
     return compact[: limit - 1].rstrip() + "…"
 
 
+def infer_entry_category(code: str, doc: str, title: str, content: str) -> str:
+    """Classify a knowledge item into unified ophthalmology categories."""
+    blob = f"{code} {doc} {title} {content[:160]}".lower()
+    if any(k in blob for k in ("急症", "urgent", "red_line", "阻塞", "脱离", "红线", "rd_urgent")):
+        return "urgent"
+    if any(k in blob for k in ("青光眼", "glaucoma", "glc", "杯盘比", "眼压", "视神经")):
+        return "glaucoma"
+    if any(k in blob for k in ("黄斑", "amd", "dme", "amsler", "中心凹", "水肿", "macula", "csr")):
+        return "macula"
+    if any(k in blob for k in ("糖网", "糖尿病", "dr_", "dr1", "dr2", "dr3", "dr4", "微动脉瘤", "渗出", "增殖")):
+        return "dr"
+    if any(k in blob for k in ("近视", "myo", "豹纹", "飞蚊", "floaters")):
+        return "myopia"
+    if any(k in blob for k in ("干眼", "osdi", "眼表", "泪", "角膜", "anterior")):
+        return "anterior"
+    return "general"
+
+
+def _normalize_custom_entry(raw: dict) -> dict:
+    patient_text = str(raw.get("patient_content") or "").strip()
+    clinical_text = str(raw.get("clinical_content") or "").strip()
+    keywords = [str(k).strip() for k in (raw.get("keywords") or []) if str(k).strip()]
+    code = str(raw.get("code") or "").strip()
+    title = str(raw.get("title") or "").strip()
+    category = str(raw.get("category") or "").strip().lower() or infer_entry_category(
+        code, "Agent 临床智库", title, f"{patient_text} {clinical_text}"
+    )
+    return {
+        "code": code,
+        "title": title,
+        "doc": "Agent 临床智库 · 自主整理",
+        "category": category,
+        "keywords": keywords,
+        "patient_content": patient_text or clinical_text,
+        "clinical_content": clinical_text or patient_text,
+        "content": f"{patient_text}\n{clinical_text}\n{' '.join(keywords)}".strip(),
+        "videos": list(raw.get("videos") or []),
+        "articles": list(raw.get("articles") or []),
+        "source_meta": dict(raw.get("source_meta") or {}),
+        "updated_utc": str(raw.get("updated_utc") or ""),
+        "is_custom": True,
+    }
+
+
+def list_all_knowledge_items(
+    custom_entries: list[dict] | None = None,
+    *,
+    category: str = "all",
+    query: str = "",
+) -> list[dict]:
+    """Return unified built-in markdown items and SQLite Agent-curated knowledge items."""
+    unified: list[dict] = []
+    seen_codes: set[str] = set()
+
+    for raw in custom_entries or ():
+        norm = _normalize_custom_entry(raw)
+        if not norm["code"] or norm["code"] in seen_codes:
+            continue
+        seen_codes.add(norm["code"])
+        unified.append(norm)
+
+    for item in load_knowledge_entries():
+        code = item["code"]
+        if code in seen_codes:
+            continue
+        seen_codes.add(code)
+        cat = infer_entry_category(code, item["doc"], item["title"], item["content"])
+        unified.append(
+            {
+                "code": code,
+                "title": item["title"],
+                "doc": item["doc"],
+                "category": cat,
+                "keywords": [],
+                "patient_content": item["content"],
+                "clinical_content": item["content"],
+                "content": item["content"],
+                "videos": [],
+                "articles": [],
+                "source_meta": {"origin": "builtin_markdown"},
+                "updated_utc": "",
+                "is_custom": False,
+            }
+        )
+
+    target_cat = (category or "all").strip().lower()
+    target_q = (query or "").strip().lower()
+    filtered: list[dict] = []
+    for item in unified:
+        if target_cat != "all" and item["category"] != target_cat:
+            continue
+        if target_q:
+            haystack = (
+                f"{item['code']} {item['title']} {item['doc']} "
+                f"{item['patient_content']} {item['clinical_content']} {' '.join(item['keywords'])}"
+            ).lower()
+            if target_q not in haystack:
+                continue
+        filtered.append(item)
+    return filtered
+
+
 def retrieve_knowledge(
     *,
     query: str = "",
@@ -102,9 +204,17 @@ def retrieve_knowledge(
     urgent: bool = False,
     care_priority: str | None = None,
     top_k: int = 3,
-) -> list[dict[str, str]]:
+    custom_entries: list[dict] | None = None,
+) -> list[dict]:
     """Return top-k relevant knowledge base sections with [SRC_*] codes."""
-    entries = load_knowledge_entries()
+    builtin_entries = load_knowledge_entries()
+    entries: list[dict] = [dict(e, is_custom=False) for e in builtin_entries]
+    seen_codes = {e["code"] for e in entries}
+    for raw in custom_entries or ():
+        norm = _normalize_custom_entry(raw)
+        if norm["code"] and norm["code"] not in seen_codes:
+            seen_codes.add(norm["code"])
+            entries.append(norm)
     if not entries:
         return []
 
@@ -130,6 +240,23 @@ def retrieve_knowledge(
             for target_code, weight in targets:
                 if target_code in scores:
                     scores[target_code] += weight
+
+    norm_label_lowers = [str(c).strip().lower() for c in (label_codes or ()) if str(c).strip()]
+    for entry in entries:
+        if not entry.get("is_custom"):
+            continue
+        code = entry["code"]
+        if code.lower() in q_lower:
+            scores[code] += 10
+        title_l = entry["title"].lower()
+        if title_l and (title_l in q_lower or any(tok in q_lower for tok in re.findall(r"[\w\u4e00-\u9fff]{2,}", title_l))):
+            scores[code] += 8
+        for kw in entry.get("keywords") or ():
+            kw_l = kw.lower()
+            if kw_l and kw_l in q_lower:
+                scores[code] += 9
+            elif kw_l and any(kw_l in lc or lc in kw_l for lc in norm_label_lowers):
+                scores[code] += 7
 
     if role == "patient":
         for entry in entries:
@@ -159,12 +286,20 @@ def retrieve_knowledge(
 
     ranked = sorted(entries, key=lambda item: (-scores[item["code"]], item["code"]))
     selected = [item for item in ranked if scores[item["code"]] > 0][: max(1, top_k)]
-    return [
-        {
-            "code": item["code"],
-            "title": item["title"],
-            "doc": item["doc"],
-            "excerpt": _clean_excerpt(item["content"]),
-        }
-        for item in selected
-    ]
+    out: list[dict] = []
+    for item in selected:
+        if item.get("is_custom"):
+            body_text = item["clinical_content"] if role == "doctor" else item["patient_content"]
+        else:
+            body_text = item["content"]
+        out.append(
+            {
+                "code": item["code"],
+                "title": item["title"],
+                "doc": item["doc"],
+                "excerpt": _clean_excerpt(body_text),
+                "videos": list(item.get("videos") or []),
+                "articles": list(item.get("articles") or []),
+            }
+        )
+    return out

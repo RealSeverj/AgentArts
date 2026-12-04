@@ -11,6 +11,9 @@ export default defineConfig({
       "/v1": {
         target: "http://127.0.0.1:8000",
         changeOrigin: true,
+        headers: {
+          "Accept-Encoding": "identity",
+        },
       },
       "/healthz": {
         target: "http://127.0.0.1:8000",

@@ -157,7 +157,7 @@ class AgentArtsPortalTests(unittest.TestCase):
             self.assertIn("AgentArts", unavailable.json()["reply"])
             send.assert_called_once()
 
-    def test_stream_endpoint_emits_stage_delta_and_done_events(self):
+    def test_stream_endpoint_emits_trace_delta_and_done_events(self):
         with self.client as client:
             resp = client.post(
                 "/v1/his/portal/chat/stream",
@@ -173,10 +173,54 @@ class AgentArtsPortalTests(unittest.TestCase):
             self.assertEqual(resp.status_code, 200)
             self.assertIn("text/event-stream", resp.headers.get("content-type", ""))
             body = resp.text
-            self.assertIn("event: stage", body)
+            self.assertIn("event: trace", body)
             self.assertIn("event: delta", body)
             self.assertIn("event: done", body)
             self.assertIn("眼压", body)
+
+class StreamingPortalTests(unittest.TestCase):
+    def test_stream_endpoint_forwards_incremental_llm_chunks(self):
+        class StreamingExplainer:
+            def is_available(self):
+                return True
+
+            def stream_agent_reply(self, **_kwargs):
+                yield "第一段"
+                yield "实时增量"
+                yield "科普内容。"
+
+            def generate_agent_reply(self, **_kwargs):
+                raise AssertionError("Should prefer stream_agent_reply when streaming")
+
+            def explain_patient(self, _decision):
+                return ""
+
+        with TemporaryDirectory() as tmp:
+            settings = Settings(api_key="test-stream-secret-key-32bytes-ok", hospital_root=Path(tmp) / "hospital")
+            stream_app = create_app(settings, engine=SequencedEngine(), report_explainer=StreamingExplainer())
+            with TestClient(stream_app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
+                resp = client.post(
+                    "/v1/his/portal/chat/stream",
+                    json={
+                        "role": "patient",
+                        "backend": "local",
+                        "session_id": "test-token-stream",
+                        "phone": CLOUD_DEMO_PHONE,
+                        "action": "education",
+                        "query": "豹纹状眼底是什么意思",
+                    },
+                )
+                self.assertEqual(resp.status_code, 200)
+                deltas = []
+                for block in resp.text.split("\n\n"):
+                    if "event: delta" in block:
+                        for line in block.splitlines():
+                            if line.startswith("data:"):
+                                deltas.append(json.loads(line[5:].strip())["text"])
+                self.assertGreaterEqual(len(deltas), 3)
+                self.assertTrue(any("第一段" in d for d in deltas))
+                self.assertIn("实时增量", deltas)
+                self.assertIn("科普内容。", deltas)
 
 
 if __name__ == "__main__":

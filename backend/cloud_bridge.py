@@ -74,16 +74,20 @@ def build_sanitized_context(
     if phone and overview is not None:
         hospital.set_active_phone(channel, phone)
 
+    custom_kb = hospital.list_custom_knowledge()
     if overview is None:
+        unbound_ctx: dict[str, Any] = {
+            "bound": False,
+            "patient_profile": None,
+            "pending_eyes": [],
+            "available_eyes": [],
+            "history_summaries": [],
+            "active_report": None,
+        }
+        if custom_kb:
+            unbound_ctx["custom_knowledge"] = custom_kb
         return (
-            {
-                "bound": False,
-                "patient_profile": None,
-                "pending_eyes": [],
-                "available_eyes": [],
-                "history_summaries": [],
-                "active_report": None,
-            },
+            unbound_ctx,
             {
                 "bound": False,
                 "phone": phone,
@@ -166,6 +170,22 @@ def build_sanitized_context(
             local_meta["clinical_level"] = decision.get("level")
             local_meta["comparison"] = rep.get("comparison")
 
+            ext = rep.get("extended_findings") or {}
+            disc = ext.get("optic_disc") or {}
+            burden = ext.get("lesion_burden") or {}
+            media = ext.get("media_clarity") or {}
+            vascular = ext.get("systemic_vascular") or {}
+            extended_summary = {
+                "vcdr": disc.get("vcdr"),
+                "hcdr": disc.get("hcdr"),
+                "acdr": disc.get("acdr"),
+                "inter_eye_vcdr_diff": disc.get("inter_eye_vcdr_diff"),
+                "asymmetry_alert": disc.get("asymmetry_alert"),
+                "lesion_total_permille": burden.get("total_permille"),
+                "media_clarity_label": media.get("label"),
+                "systemic_vascular_label": vascular.get("label"),
+            }
+
             active_report_ctx = {
                 "eye": res.get("eye"),
                 "has_image": bool(res.get("has_image")),
@@ -182,6 +202,7 @@ def build_sanitized_context(
                 "clinical_review_primary": review.get("primary") or "",
                 "references": list(care.get("references") or []),
                 "comparison": rep.get("comparison"),
+                "extended_summary": extended_summary,
             }
         else:
             active_report_ctx = {
@@ -198,6 +219,8 @@ def build_sanitized_context(
         "history_summaries": eye_summaries,
         "active_report": active_report_ctx,
     }
+    if custom_kb:
+        cloud_context["custom_knowledge"] = custom_kb
     return cloud_context, local_meta
 
 
@@ -252,6 +275,7 @@ def merge_bridge_response(
         "overview": local_meta.get("overview"),
         "agent_trace": agent_res.get("agent_trace") or [],
         "citations": agent_res.get("citations") or [],
+        "media_cards": agent_res.get("media_cards") or [],
         "urgent_detected": bool(agent_res.get("urgent_detected")),
         "urgent_hits": agent_res.get("urgent_hits") or [],
         "symptom_context": agent_res.get("symptom_context"),

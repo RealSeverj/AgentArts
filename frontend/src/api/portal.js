@@ -64,9 +64,9 @@ export async function sendPortalChat(payload) {
 }
 
 /**
- * Stream chat responses via Server-Sent Events (stage progress + text delta + final payload).
+ * Stream chat responses via Server-Sent Events (trace + text delta + replace + final payload).
  */
-export async function streamPortalChat(payload, { onStage, onDelta, onDone, onError } = {}) {
+export async function streamPortalChat(payload, { onTrace, onStage, onDelta, onReplace, onDone, onError } = {}) {
   const response = await fetch("/v1/his/portal/chat/stream", {
     method: "POST",
     headers: {
@@ -111,10 +111,13 @@ export async function streamPortalChat(payload, { onStage, onDelta, onDone, onEr
     } catch {
       return;
     }
-    if (eventName === "stage") {
+    if (eventName === "trace" || eventName === "stage") {
+      onTrace?.(parsed);
       onStage?.(parsed);
     } else if (eventName === "delta") {
       onDelta?.(parsed.text || "");
+    } else if (eventName === "replace") {
+      onReplace?.(parsed.text || "");
     } else if (eventName === "done") {
       finalData = parsed;
       onDone?.(parsed);
@@ -139,6 +142,84 @@ export async function streamPortalChat(payload, { onStage, onDelta, onDone, onEr
     processBlock(buffer.trim());
   }
   return finalData;
+}
+
+export async function listKnowledgeEntries({ category = "all", q = "", role = "all" } = {}) {
+  const params = new URLSearchParams({ category, q, role });
+  return requestJson(`/v1/his/knowledge?${params.toString()}`);
+}
+
+export async function streamCurateKnowledge(
+  { topic, category = "auto", allow_network = true },
+  { onTrace, onDraft, onDone, onError } = {},
+) {
+  const response = await fetch("/v1/his/knowledge/curate/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ topic, category, allow_network }),
+  });
+
+  if (!response.ok || !response.body) {
+    const errPayload = await response.json().catch(() => ({ message: `请求失败 (${response.status})` }));
+    onError?.(errPayload);
+    return null;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  let finalData = null;
+
+  const processBlock = (block) => {
+    const lines = block.split(/\r?\n/);
+    let eventName = "message";
+    const dataLines = [];
+    for (const line of lines) {
+      if (line.startsWith("event:")) eventName = line.slice(6).trim();
+      else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+    }
+    if (!dataLines.length) return;
+    let parsed = null;
+    try {
+      parsed = JSON.parse(dataLines.join("\n"));
+    } catch {
+      return;
+    }
+    if (eventName === "trace") onTrace?.(parsed);
+    else if (eventName === "draft") onDraft?.(parsed);
+    else if (eventName === "done") {
+      finalData = parsed;
+      onDone?.(parsed);
+    } else if (eventName === "error") onError?.(parsed);
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let sepIndex = buffer.indexOf("\n\n");
+    while (sepIndex !== -1) {
+      const block = buffer.slice(0, sepIndex).trim();
+      buffer = buffer.slice(sepIndex + 2);
+      if (block) processBlock(block);
+      sepIndex = buffer.indexOf("\n\n");
+    }
+  }
+  if (buffer.trim()) processBlock(buffer.trim());
+  return finalData;
+}
+
+export function saveKnowledgeEntry(entry) {
+  return requestJson("/v1/his/knowledge", {
+    method: "POST",
+    body: JSON.stringify(entry),
+  });
+}
+
+export function deleteKnowledgeEntry(code) {
+  return requestJson(`/v1/his/knowledge/${encodeURIComponent(code)}`, {
+    method: "DELETE",
+  });
 }
 
 export function normalizeMediaUrl(url) {

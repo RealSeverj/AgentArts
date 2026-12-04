@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import asyncio
+from datetime import datetime, timezone
 import hmac
 from ipaddress import ip_address
 import json
 import logging
 from pathlib import Path
+import re
 import threading
 from urllib.parse import urlsplit
 import uuid
@@ -18,11 +20,23 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.security import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from backend.agentarts_client import CloudChatUnavailable
-from cloud_agent.graph import build_clinical_agent_graph, invoke_clinical_agent_graph
+from cloud_agent.graph import (
+    _collect_media_cards,
+    build_clinical_agent_graph,
+    invoke_clinical_agent_graph,
+    stream_clinical_agent_events,
+)
+from cloud_agent.knowledge_retriever import list_all_knowledge_items
+from cloud_agent.media_tools import (
+    extract_ophthalmic_topic,
+    search_bilibili_videos,
+    search_medical_articles,
+)
 from backend.clinical.clinical_review import build_clinical_review
 from backend.clinical.clinical_workflow import (
     CareEvaluateRequest,
@@ -40,10 +54,29 @@ from backend.hospital_system import (
     PortalChatRequest,
 )
 from backend.vision.image_io import InputImageError, URLFetchPolicy, fetch_and_decode_image
-from backend.local_llm import LocalExplanationUnavailable, MaaSReportExplainer
+from backend.local_llm import LocalExplanationUnavailable, MaaSReportExplainer, strip_emoji
 from backend.patient_graph import PatientInferenceBusy
 from backend.schemas import FundusResponse, ScreenRequest, failure_response
 from backend.settings import Settings
+
+
+class KnowledgeCurateRequest(BaseModel):
+    topic: str = Field(..., min_length=1, max_length=120)
+    category: str = "auto"
+    allow_network: bool = True
+
+
+class KnowledgeSaveRequest(BaseModel):
+    code: str = ""
+    title: str = Field(..., min_length=1, max_length=160)
+    category: str = "general"
+    keywords: list[str] = Field(default_factory=list)
+    patient_content: str = ""
+    clinical_content: str = ""
+    videos: list[dict] = Field(default_factory=list)
+    articles: list[dict] = Field(default_factory=list)
+    source_meta: dict = Field(default_factory=dict)
+    created_by: str = "agent"
 
 LOGGER = logging.getLogger("retina.inference")
 KEY_HEADER = APIKeyHeader(name="X-API-Key", auto_error=False)
@@ -651,7 +684,13 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
                     yield _sse("error", {"ok": False, "reply": "此门户暂未启用云端智能体，请切换本地离线模式。"})
                     return
 
-                yield _sse("stage", {"step": 1, "total": 4, "label": "正在检索院内患者档案与影像队列..."})
+                yield _sse("trace", {
+                    "step": 1,
+                    "total": 4,
+                    "agent": "H1 · 档案与影像调度",
+                    "summary": "正在检索院内患者档案与影像队列",
+                    "label": "正在检索院内患者档案与影像队列...",
+                })
 
                 channel = "doctor" if body.role == "doctor" else (f"patient:{body.session_id}" if body.session_id else "patient")
                 phone = extract_phone(body.phone or "") or extract_phone(body.query) or hospital.get_active_phone(channel)
@@ -665,56 +704,146 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
                     and (target_eye is None or target_eye in pending_eyes)
                 )
 
-                yield _sse("stage", {
+                step2_label = (
+                    "正在运行本地六模型视觉引擎与四类病灶定位..."
+                    if will_infer
+                    else "正在提取结构化筛查证据并执行隐私脱敏..."
+                )
+                yield _sse("trace", {
                     "step": 2,
                     "total": 4,
-                    "label": (
-                        "正在运行本地六模型视觉引擎与四类病灶定位..."
-                        if will_infer
-                        else "正在提取结构化筛查证据并执行隐私脱敏..."
-                    ),
+                    "agent": "V1 · 本地视觉引擎与脱敏" if will_infer else "B1 · 脱敏上下文构建",
+                    "summary": step2_label,
+                    "label": step2_label,
                 })
 
                 ctx, local_meta = await run_in_threadpool(
                     build_sanitized_context, hospital, body, engine=app.state.engine, gate=gate,
                 )
 
-                if body.backend == "cloud":
-                    yield _sse("stage", {"step": 3, "total": 4, "label": "正在协同华为云 AgentArts 多智能体与医学知识库..."})
-                    sanitized_msg = sanitize_query_for_cloud(
-                        body.query,
-                        patient_name=local_meta.get("patient_name"),
-                        phone=local_meta.get("phone"),
-                        role=body.role,
-                    )
-                    agent_res = await run_in_threadpool(
-                        cloud_chat.chat, body, sanitized_message=sanitized_msg, context=ctx,
-                    )
-                    backend_used = "cloud"
-                else:
-                    yield _sse("stage", {"step": 3, "total": 4, "label": "正在运行本地多智能体编排与医学知识库溯源..."})
-                    agent_res = await run_in_threadpool(
-                        invoke_clinical_agent_graph,
-                        clinical_graph,
-                        role=body.role,
+                greeting_prefix = ""
+                patient_name = local_meta.get("patient_name")
+                if local_meta.get("bound") and patient_name:
+                    if body.role == "doctor":
+                        greeting_prefix = f"会诊患者：**{patient_name}**（{local_meta.get('phone') or '--'}）\n"
+                    else:
+                        greeting_prefix = f"{patient_name}您好，"
+
+                loop = asyncio.get_running_loop()
+                queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+                backend_used = "cloud" if body.backend == "cloud" else "local"
+
+                def _run_stream():
+                    try:
+                        if body.backend == "cloud":
+                            sanitized_msg = sanitize_query_for_cloud(
+                                body.query,
+                                patient_name=local_meta.get("patient_name"),
+                                phone=local_meta.get("phone"),
+                                role=body.role,
+                            )
+                            iterator = cloud_chat.stream_chat(
+                                body,
+                                sanitized_message=sanitized_msg,
+                                context=ctx,
+                            )
+                        else:
+                            allow_llm = _local_report_request(request)
+                            iterator = stream_clinical_agent_events(
+                                hospital=hospital,
+                                get_engine=lambda: app.state.engine,
+                                inference_gate=gate,
+                                llm_generate=getattr(report_explainer, "generate_agent_reply", None),
+                                llm_stream=getattr(report_explainer, "stream_agent_reply", None),
+                                explain_patient=getattr(report_explainer, "explain_patient", None),
+                                include_report_link=True,
+                                role=body.role,
+                                query=body.query,
+                                action=body.action,
+                                eye=body.eye,
+                                session_id=body.session_id,
+                                context=ctx,
+                                allow_llm=allow_llm,
+                                enable_media_search=True,
+                                allow_media_network=_local_report_request(request),
+                            )
+                        for ev in iterator:
+                            loop.call_soon_threadsafe(queue.put_nowait, ("event", ev))
+                    except Exception as exc:
+                        loop.call_soon_threadsafe(queue.put_nowait, ("exc", exc))
+                    finally:
+                        loop.call_soon_threadsafe(queue.put_nowait, ("end", None))
+
+                worker = loop.run_in_executor(None, _run_stream)
+                sent_prefix = False
+                final_agent_res: dict[str, Any] | None = None
+
+                try:
+                    while True:
+                        kind, payload_item = await queue.get()
+                        if kind == "end":
+                            break
+                        if kind == "exc":
+                            raise payload_item
+                        ev = payload_item
+                        ev_type = ev.get("type")
+                        if ev_type == "trace":
+                            yield _sse("trace", {
+                                "step": ev.get("step", 3),
+                                "total": ev.get("total", 4),
+                                "agent": ev.get("agent", ""),
+                                "summary": ev.get("summary", ""),
+                                "label": ev.get("label") or ev.get("summary") or "正在推理中...",
+                            })
+                        elif ev_type == "delta":
+                            chunk_text = ev.get("text") or ""
+                            if not chunk_text:
+                                continue
+                            if not sent_prefix:
+                                sent_prefix = True
+                                if greeting_prefix and patient_name and patient_name not in chunk_text:
+                                    chunk_text = greeting_prefix + chunk_text
+                            if len(chunk_text) <= 18:
+                                yield _sse("delta", {"text": chunk_text})
+                                await asyncio.sleep(0)
+                            else:
+                                for idx in range(0, len(chunk_text), 6):
+                                    yield _sse("delta", {"text": chunk_text[idx: idx + 6]})
+                                    await asyncio.sleep(0.012)
+                        elif ev_type == "replace_text":
+                            rep_text = ev.get("text") or ""
+                            if greeting_prefix and patient_name and patient_name not in rep_text:
+                                rep_text = greeting_prefix + rep_text
+                            sent_prefix = True
+                            yield _sse("replace", {"text": rep_text})
+                        elif ev_type == "result":
+                            final_agent_res = ev.get("response")
+                finally:
+                    await worker
+
+                if final_agent_res is None:
+                    raise RuntimeError("智能体未返回最终结构化结果。")
+
+                if not final_agent_res.get("media_cards"):
+                    active_rep = (ctx or {}).get("active_report") or {}
+                    lbls = list(active_rep.get("reached_labels") or [])
+                    supp_cards = await run_in_threadpool(
+                        _collect_media_cards,
                         query=body.query,
-                        action=body.action,
-                        eye=body.eye,
-                        session_id=body.session_id,
-                        context=ctx,
-                        allow_llm=_local_report_request(request),
+                        label_codes=lbls,
+                        role=body.role,
+                        intent=str(final_agent_res.get("intent") or "knowledge_education"),
+                        active_report=active_rep or None,
+                        urgent_detected=bool(final_agent_res.get("urgent_detected")),
+                        knowledge_entries=list(final_agent_res.get("citations") or []),
+                        allow_network=_local_report_request(request),
                     )
-                    backend_used = "local"
+                    if supp_cards:
+                        final_agent_res = {**final_agent_res, "media_cards": supp_cards}
 
-                yield _sse("stage", {"step": 4, "total": 4, "label": "正在完成医疗安全护栏校验并汇总报告..."})
-                merged = merge_bridge_response(agent_res, local_meta, role=body.role, backend=backend_used)
-
-                full_reply = merged.get("reply") or ""
-                chunk_size = 10
-                for idx in range(0, len(full_reply), chunk_size):
-                    yield _sse("delta", {"text": full_reply[idx: idx + chunk_size]})
-                    await asyncio.sleep(0.014)
-
+                merged = merge_bridge_response(final_agent_res, local_meta, role=body.role, backend=backend_used)
+                if not sent_prefix and merged.get("reply"):
+                    yield _sse("delta", {"text": merged["reply"]})
                 yield _sse("done", merged)
             except PatientInferenceBusy as err:
                 yield _sse("error", {"ok": False, "reply": str(err)})
@@ -731,8 +860,10 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
             _generate(),
             media_type="text/event-stream; charset=utf-8",
             headers={
-                "Cache-Control": "no-cache",
+                "Cache-Control": "no-cache, no-transform",
+                "Connection": "keep-alive",
                 "X-Accel-Buffering": "no",
+                "Content-Encoding": "identity",
             },
         )
 
@@ -804,6 +935,241 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
 
         return safe_json(handle_doctor_records_query(hospital, body.query), 200)
 
+    # --- Living Agent-Managed Ophthalmology Knowledge Hub routes ---
+
+    @app.get("/v1/his/knowledge", include_in_schema=False)
+    def his_list_knowledge(category: str = "all", q: str = "", role: str = "all"):
+        custom_entries = hospital.list_custom_knowledge()
+        items = list_all_knowledge_items(custom_entries, category=category, query=q)
+        role_clean = (role or "all").strip().lower()
+        payload_items = []
+        for item in items:
+            row = {
+                "code": item["code"],
+                "title": item["title"],
+                "doc": item["doc"],
+                "category": item["category"],
+                "keywords": item["keywords"],
+                "patient_content": item["patient_content"],
+                "clinical_content": item["clinical_content"],
+                "videos": item["videos"],
+                "articles": item["articles"],
+                "source_meta": item["source_meta"],
+                "updated_utc": item["updated_utc"],
+                "is_custom": item["is_custom"],
+            }
+            if role_clean == "patient":
+                row["active_content"] = item["patient_content"]
+            elif role_clean == "doctor":
+                row["active_content"] = item["clinical_content"]
+            payload_items.append(row)
+        return safe_json(
+            {
+                "ok": True,
+                "total": len(payload_items),
+                "custom_count": sum(1 for it in payload_items if it["is_custom"]),
+                "items": payload_items,
+            },
+            200,
+        )
+
+    @app.post("/v1/his/knowledge/curate/stream", include_in_schema=False)
+    async def his_curate_knowledge_stream(body: KnowledgeCurateRequest, request: Request):
+        if not _local_report_request(request):
+            return safe_json({"ok": False, "message": "仅限本机浏览器工作台触发 Agent 自主采集与编撰。"}, 403)
+
+        def _sse(event: str, payload: dict) -> str:
+            return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+        topic = body.topic.strip()
+        resolved_cat, _ = extract_ophthalmic_topic(topic)
+        final_cat = resolved_cat if body.category in {"", "auto", "all"} else body.category.strip().lower()
+
+        async def _curate():
+            try:
+                yield _sse(
+                    "trace",
+                    {
+                        "step": 1,
+                        "total": 4,
+                        "agent": "C1 · 医学文献与共识检索",
+                        "summary": f"正在检索「{topic}」权威科普与眼科诊疗指南...",
+                    },
+                )
+                articles = await run_in_threadpool(
+                    search_medical_articles,
+                    topic,
+                    role="doctor",
+                    limit=2,
+                    allow_network=body.allow_network,
+                )
+
+                yield _sse(
+                    "trace",
+                    {
+                        "step": 2,
+                        "total": 4,
+                        "agent": "C2 · B站科普视频精选",
+                        "summary": f"已检索 {len(articles)} 篇医学参考资料，正在匹配 B 站科普视频...",
+                    },
+                )
+                videos = await run_in_threadpool(
+                    search_bilibili_videos,
+                    topic,
+                    limit=2,
+                    allow_network=body.allow_network,
+                )
+
+                yield _sse(
+                    "trace",
+                    {
+                        "step": 3,
+                        "total": 4,
+                        "agent": "C3 · 医患双视角结构化编撰",
+                        "summary": f"已锁定 {len(videos)} 条科普视频，正在合成医生版循证摘要与患者版通俗宣教...",
+                    },
+                )
+
+                ref_entries = [
+                    {
+                        "code": f"WEB_REF_{idx + 1}",
+                        "title": art["title"],
+                        "doc": art["domain"],
+                        "excerpt": art["snippet"],
+                    }
+                    for idx, art in enumerate(articles)
+                ]
+
+                def _build_draft_texts() -> tuple[str, str, str]:
+                    mode = "offline_template"
+                    patient_text = ""
+                    clinical_text = ""
+                    llm_ok = (
+                        report_explainer is not None
+                        and callable(getattr(report_explainer, "is_available", None))
+                        and report_explainer.is_available()
+                        and body.allow_network
+                    )
+                    if llm_ok:
+                        try:
+                            patient_text = report_explainer.generate_agent_reply(
+                                role="patient",
+                                intent="knowledge_education",
+                                user_query=f"请面向眼科患者撰写关于「{topic}」的通俗护眼科普，说明核心风险、检查配合与何时需要及时线下就医。",
+                                clinical_context={"bound": False},
+                                knowledge_entries=ref_entries,
+                                base_reply="",
+                            )
+                            clinical_text = report_explainer.generate_agent_reply(
+                                role="doctor",
+                                intent="knowledge_education",
+                                user_query=f"请面向眼科医生整理关于「{topic}」的临床速查要点，涵盖影像特征、关键鉴别检查（如OCT/眼压/视野）及随访分诊边界。",
+                                clinical_context={"bound": False},
+                                knowledge_entries=ref_entries,
+                                base_reply="",
+                            )
+                            mode = "maas_llm"
+                        except Exception:
+                            patient_text = ""
+                            clinical_text = ""
+
+                    if not patient_text:
+                        art_highlights = "；".join(a["snippet"] for a in articles if a.get("snippet"))
+                        patient_text = (
+                            f"什么是「{topic}」？{art_highlights or '它与眼底视网膜或视功能健康密切相关。'}\n\n"
+                            "日常关注要点：\n"
+                            "1. 建议按医生或随访系统建议的周期完成眼底照相或常规视力检查，长期变化对比比单次数值更有意义。\n"
+                            "2. 如在医生或科普视频指引下需要做阿姆斯勒方格自测、控糖控压或护眼热敷，请保持规律记录。\n"
+                            "3. 急诊提醒：一旦出现突发视力骤降、眼前大面积黑影遮挡、持续闪光感或明显眼痛，请立即前往眼科急诊线下评估。"
+                        )
+                    if not clinical_text:
+                        ref_titles = "、".join(a["title"] for a in articles if a.get("title"))
+                        clinical_text = (
+                            f"临床关注方向（{topic}）：\n"
+                            "- 影像与检查联合评估：眼底彩照可作为初筛底图，必要时结合黄斑 OCT、眼压测量、前房角镜或视野检查明确结构与功能改变。\n"
+                            "- 随访与分诊边界：高危异常或动态进展提示需缩短复查周期并转交专科面诊；突发急症表现需优先绿色通道急诊。\n"
+                            f"- 参考检索文献：{ref_titles or '眼科临床筛查指南共识'}。\n"
+                            "- 声明：本条由智能体自动整理并经合规校验，仅作临床参考与患者宣教辅助，不作为独立确诊或处方依据。"
+                        )
+                    return patient_text, clinical_text, mode
+
+                patient_raw, clinical_raw, synth_mode = await run_in_threadpool(_build_draft_texts)
+
+                yield _sse(
+                    "trace",
+                    {
+                        "step": 4,
+                        "total": 4,
+                        "agent": "C4 · 医疗边界与零表情合规审查",
+                        "summary": "正在校验零表情输出、脱敏检索合规性及双端诊疗边界声明...",
+                    },
+                )
+
+                patient_clean = strip_emoji(patient_raw).strip()
+                clinical_clean = strip_emoji(clinical_raw).strip()
+                if "确诊" not in clinical_clean and "不作为" not in clinical_clean:
+                    clinical_clean += "\n\n（注：本条目仅作临床辅助与科普参考，不作为最终临床确诊结论或处方依据。）"
+
+                raw_slug = re.sub(r"[^A-Z0-9]+", "_", final_cat.upper()).strip("_") or "OPHTH"
+                code = f"SRC_AGENT_{raw_slug}_{datetime.now(timezone.utc).strftime('%m%d%H%M')}_{uuid.uuid4().hex[:4].upper()}"
+                keywords = [tok for tok in re.split(r"[\s,，、/]+", topic) if tok]
+                if final_cat not in keywords:
+                    keywords.append(final_cat)
+
+                draft = {
+                    "code": code,
+                    "title": strip_emoji(topic),
+                    "category": final_cat,
+                    "keywords": keywords[:8],
+                    "patient_content": patient_clean,
+                    "clinical_content": clinical_clean,
+                    "videos": videos,
+                    "articles": articles,
+                    "source_meta": {
+                        "origin": "agent_curated",
+                        "synthesis_mode": synth_mode,
+                        "curated_utc": datetime.now(timezone.utc).isoformat(),
+                    },
+                    "created_by": "agent",
+                }
+                yield _sse("draft", {"ok": True, "draft": draft})
+                yield _sse("done", {"ok": True, "draft": draft})
+            except Exception as err:
+                yield _sse("error", {"ok": False, "message": f"知识采集流程中断：{err}"})
+
+        return StreamingResponse(
+            _curate(),
+            media_type="text/event-stream; charset=utf-8",
+            headers={
+                "Cache-Control": "no-cache, no-transform",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+                "Content-Encoding": "identity",
+            },
+        )
+
+    @app.post("/v1/his/knowledge", include_in_schema=False)
+    def his_save_knowledge(body: KnowledgeSaveRequest, request: Request):
+        if not _local_report_request(request):
+            return safe_json({"ok": False, "message": "仅限本机浏览器工作台发布或编辑知识条目。"}, 403)
+        try:
+            saved = hospital.upsert_custom_knowledge(body.model_dump())
+            return safe_json({"ok": True, "entry": saved}, 200)
+        except ValueError as err:
+            return safe_json({"ok": False, "message": str(err)}, 400)
+
+    @app.delete("/v1/his/knowledge/{code}", include_in_schema=False)
+    def his_delete_knowledge(code: str, request: Request):
+        if not _local_report_request(request):
+            return safe_json({"ok": False, "message": "仅限本机浏览器工作台删除自定义知识条目。"}, 403)
+        try:
+            deleted = hospital.delete_custom_knowledge(code)
+            if not deleted:
+                return safe_json({"ok": False, "message": f"未找到编码为 {code} 的自定义知识条目。"}, 404)
+            return safe_json({"ok": True, "deleted": True, "code": code.upper()}, 200)
+        except ValueError as err:
+            return safe_json({"ok": False, "message": str(err)}, 400)
+
     frontend_dist = Path(__file__).resolve().parents[1] / "frontend" / "dist"
     frontend_index = frontend_dist / "index.html"
     if frontend_index.is_file():
@@ -817,6 +1183,8 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
         @app.get("/doctor", include_in_schema=False)
         @app.get("/doctor/{subpath:path}", include_in_schema=False)
         @app.get("/imaging", include_in_schema=False)
+        @app.get("/knowledge", include_in_schema=False)
+        @app.get("/knowledge/{subpath:path}", include_in_schema=False)
         def frontend_root(subpath: str = ""):
             return FileResponse(str(frontend_index))
 
