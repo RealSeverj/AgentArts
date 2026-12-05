@@ -827,6 +827,12 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
                 if not final_agent_res.get("media_cards"):
                     active_rep = (ctx or {}).get("active_report") or {}
                     lbls = list(active_rep.get("reached_labels") or [])
+                    dr_g = active_rep.get("dr_grade")
+                    if isinstance(dr_g, int) and 1 <= dr_g <= 4:
+                        lbls.append(f"DR{dr_g}")
+                    for trig in (active_rep.get("clinical_decision") or {}).get("trigger_items") or []:
+                        if trig.get("code"):
+                            lbls.append(str(trig["code"]))
                     supp_cards = await run_in_threadpool(
                         _collect_media_cards,
                         query=body.query,

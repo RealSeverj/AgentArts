@@ -13,7 +13,9 @@ from backend.settings import Settings
 from backend.tests.test_clinical_workflow import SequencedEngine
 from cloud_agent.knowledge_retriever import retrieve_knowledge
 from cloud_agent.media_tools import (
+    _is_ophthalmic_relevant,
     build_care_checklist_card,
+    build_ophthalmic_search_profile,
     extract_ophthalmic_topic,
     sanitize_search_query,
     search_bilibili_videos,
@@ -51,6 +53,26 @@ class KnowledgeAndMediaTests(unittest.TestCase):
 
         topic_dry, _ = extract_ophthalmic_topic("总是眼干发痒", label_codes=[])
         self.assertEqual(topic_dry, "anterior")
+
+    def test_conversational_search_profile_and_relevance_guard(self):
+        p_dr = build_ophthalmic_search_profile("帮我看一下我左眼的最新检查报告", label_codes=["DR2"])
+        self.assertEqual(p_dr["topic"], "dr")
+        self.assertEqual(p_dr["lemma"], "糖尿病视网膜病变")
+        self.assertNotIn("帮我看一下", p_dr["cn_article"])
+        self.assertNotIn("帮我看一下", p_dr["cn_video"])
+
+        p_glc = build_ophthalmic_search_profile("我最近觉得眼睛不太舒服", label_codes=["GLC"])
+        self.assertEqual(p_glc["topic"], "glaucoma")
+        self.assertEqual(p_glc["lemma"], "青光眼")
+        self.assertNotIn("我最近", p_glc["cn_article"])
+
+        p_focused = build_ophthalmic_search_profile("视网膜分支静脉阻塞抗VEGF随访", label_codes=[])
+        self.assertIn("视网膜分支静脉阻塞", p_focused["cn_article"])
+
+        self.assertFalse(_is_ophthalmic_relevant("我（汉语汉字）_百度百科", "第一人称使用", "baike.baidu.com"))
+        self.assertFalse(_is_ophthalmic_relevant("我的世界：移动版 - 安卓官方下载 - TapTap", "3D沙盒游戏", "taptap.cn"))
+        self.assertTrue(_is_ophthalmic_relevant("糖尿病视网膜病变OCT影像评估进展", "Ophthalmology", "pubmed.ncbi.nlm.nih.gov"))
+        self.assertTrue(_is_ophthalmic_relevant("High myopia fundus screening with OCT", "Retina", "pubmed.ncbi.nlm.nih.gov"))
 
     def test_offline_media_tools_and_checklist(self):
         videos = search_bilibili_videos("糖尿病视网膜病变怎么注意", label_codes=["DR2"], limit=2, allow_network=False)
