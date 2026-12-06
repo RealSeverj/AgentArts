@@ -39,7 +39,7 @@ function formatInline(escapedLine) {
   // Bold **text**
   out = out.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
   // Inline code `text`
-  out = out.replace(/`([^`]+)`/g, '<code class="px-1.5 py-0.5 rounded bg-oat-surface text-sage-700 text-xs">$1</code>');
+  out = out.replace(/`([^`]+)`/g, '<code class="px-1.5 py-0.5 rounded-chip bg-oat-surface text-sage-700 text-caption">$1</code>');
   return out;
 }
 

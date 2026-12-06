@@ -31,7 +31,7 @@ function toggle() {
 <template>
   <label
     :for="id || undefined"
-    class="inline-flex cursor-pointer items-center gap-2.5 select-none text-xs font-medium text-ink-main"
+    class="inline-flex cursor-pointer items-center gap-2.5 select-none text-label font-medium text-ink-main"
     :class="disabled ? 'cursor-not-allowed opacity-50' : ''"
   >
     <input
@@ -43,11 +43,11 @@ function toggle() {
       @change="toggle"
     />
     <span
-      class="flex h-5 w-5 items-center justify-center rounded-md border transition-all duration-150 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-sage-700"
+      class="flex h-5 w-5 items-center justify-center rounded-chip border transition-all duration-150 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-sage-700"
       :class="
         modelValue
           ? 'border-sage-600 bg-sage-600 text-white shadow-xs'
-          : 'border-[#c8bdae] bg-white hover:border-sage-600'
+          : 'border-line-strong bg-surface-pure hover:border-sage-600'
       "
       aria-hidden="true"
     >

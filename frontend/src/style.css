@@ -7,24 +7,77 @@
   --color-oat-surface: #efe8dc;
   --color-oat-hover: #e6dccb;
   --color-card-warm: #fffdf9;
+  --color-surface-pure: #ffffff;
   --color-line-warm: #e6ded2;
   --color-line-subtle: #efe8dd;
+  --color-line-strong: #988b76;
 
   --color-sage-800: #243c2e;
   --color-sage-700: #335240;
   --color-sage-600: #446853;
   --color-sage-500: #597f69;
+  --color-sage-400: #8aac97;
+  --color-sage-300: #b5cfbd;
+  --color-sage-200: #cde0d3;
   --color-sage-soft: #dbe8de;
   --color-sage-tint: #eef5f0;
 
   --color-apricot-700: #874b27;
+  --color-apricot-600: #a95a2c;
   --color-apricot-500: #d6763f;
   --color-apricot-soft: #f7e3d1;
   --color-apricot-tint: #fdf5ee;
 
+  --color-rose-tint: #fdf4f3;
+  --color-rose-soft: #fdeceb;
+  --color-rose-line: #f3d0cc;
+  --color-rose-600: #b9382c;
+  --color-rose-700: #9e2a2b;
+
+  --color-ochre-tint: #fbf6e2;
+  --color-ochre-line: #ece0ae;
+  --color-ochre-700: #7d6014;
+
   --color-ink-main: #25231f;
   --color-ink-muted: #615b52;
-  --color-ink-subtle: #8b8378;
+  --color-ink-subtle: #70685d;
+
+  --color-night-stage: #181715;
+  --color-night-surface: #22201d;
+  --color-night-line: rgb(255 255 255 / 0.12);
+
+  --color-lesion-ma: #53e8ff;
+  --color-lesion-he: #ff7397;
+  --color-lesion-ex: #ffd64d;
+  --color-lesion-se: #74f49a;
+  --color-anatomy-disc: #8edbd8;
+  --color-anatomy-cup: #d5d9f2;
+
+  /* Typography Scale */
+  --text-caption: 0.75rem;
+  --text-caption--line-height: 1.5;
+  --text-label: 0.8125rem;
+  --text-label--line-height: 1.5;
+  --text-body-sm: 0.875rem;
+  --text-body-sm--line-height: 1.65;
+  --text-body: 0.9375rem;
+  --text-body--line-height: 1.7;
+  --text-title-sm: 1rem;
+  --text-title-sm--line-height: 1.4;
+  --text-title: 1.25rem;
+  --text-title--line-height: 1.35;
+  --text-display: clamp(1.875rem, 1.5rem + 1.2vw, 2.25rem);
+  --text-display--line-height: 1.2;
+
+  /* Radius Scale (4 tiers + compact doctor card) */
+  --radius-card: 1.5rem;
+  --radius-card-compact: 1.25rem;
+  --radius-block: 1rem;
+  --radius-chip: 0.625rem;
+
+  /* Shadows */
+  --shadow-soft: 0 2px 10px rgba(37, 35, 31, 0.04), 0 1px 2px rgba(37, 35, 31, 0.05);
+  --shadow-elevated: 0 12px 32px -6px rgba(37, 35, 31, 0.1), 0 4px 12px -2px rgba(37, 35, 31, 0.05);
 }
 
 :root {
@@ -34,15 +87,65 @@
   --shadow-elevated: 0 12px 32px -6px rgba(37, 35, 31, 0.1), 0 4px 12px -2px rgba(37, 35, 31, 0.05);
 }
 
+/* Doctor Workstation Scoped Dark Reading Theme */
+[data-theme="night"] {
+  color-scheme: dark;
+  --color-cream-canvas: #121312;
+  --color-oat-low: #1b1d1b;
+  --color-oat-surface: #242724;
+  --color-oat-hover: #2e322e;
+  --color-card-warm: #191b19;
+  --color-surface-pure: #202320;
+  --color-line-warm: #2f332f;
+  --color-line-subtle: #262a26;
+  --color-line-strong: #5c635c;
+
+  --color-ink-main: #f2efe9;
+  --color-ink-muted: #c2bcb0;
+  --color-ink-subtle: #9a9387;
+
+  --color-sage-tint: #1d2b22;
+  --color-sage-soft: #283c30;
+  --color-sage-700: #9fd0b2;
+  --color-sage-800: #cae8d5;
+  --color-sage-200: #355040;
+  --color-sage-300: #466854;
+
+  --color-apricot-tint: #2d2018;
+  --color-apricot-soft: #432d1f;
+  --color-apricot-700: #f3b289;
+
+  --color-rose-tint: #2d1c1c;
+  --color-rose-soft: #422423;
+  --color-rose-line: #6b3835;
+  --color-rose-700: #f6aba6;
+
+  --color-ochre-tint: #2a2415;
+  --color-ochre-line: #5b4d24;
+  --color-ochre-700: #eed282;
+
+  --shadow-soft: 0 2px 12px rgba(0, 0, 0, 0.28), 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-elevated: 0 14px 36px -6px rgba(0, 0, 0, 0.5), 0 4px 14px -2px rgba(0, 0, 0, 0.32);
+}
+
 @layer base {
+  html {
+    color-scheme: light;
+    accent-color: var(--color-sage-600);
+  }
+
   html,
   body {
     background-color: var(--color-cream-canvas);
     color: var(--color-ink-main);
-    font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+    font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", "Noto Sans SC", sans-serif;
     line-height: 1.65;
     -webkit-font-smoothing: antialiased;
-    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background-color: var(--color-sage-soft);
+    color: var(--color-sage-800);
   }
 
   :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
@@ -51,8 +154,7 @@
   }
 
   * {
-    scrollbar-width: thin;
-    scrollbar-color: #d6ccbc transparent;
+    scrollbar-color: #b8ab97 transparent;
   }
 }
 
@@ -64,71 +166,102 @@
   scrollbar-gutter: stable;
 }
 
-/* Tactile M3 surface & control physics */
-.m3-surface {
-  background-color: var(--color-card-warm);
-  border: 1px solid var(--color-line-warm);
-  box-shadow: var(--shadow-soft);
-  transition: transform 240ms ease-out, box-shadow 220ms var(--ease-m3), border-color 200ms var(--ease-m3);
+.scroll-fade-x {
+  mask-image: linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 14px), transparent);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .m3-pressable {
-    transition: transform 180ms ease-out, background-color 160ms var(--ease-m3), box-shadow 180ms var(--ease-m3), border-color 160ms var(--ease-m3);
-    transition-timing-function: linear(0, 0.55 18%, 1.05 48%, 0.99 72%, 1), var(--ease-m3), var(--ease-m3), var(--ease-m3);
-  }
-  .m3-pressable:active:not(:disabled) {
-    transform: scale(0.975);
-  }
-  .m3-card-interactive:hover {
-    transform: translateY(-2px);
-    box-shadow: var(--shadow-elevated);
-  }
+.prose-clamp-fade {
+  max-height: 8.5rem;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 62%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 62%, transparent);
 }
 
-/* Unified M3 Input Surface */
-.m3-field {
-  min-height: 2.75rem;
-  width: 100%;
-  border-radius: 1rem;
-  border: 1px solid var(--color-line-warm);
-  background-color: #ffffff;
-  padding: 0.55rem 0.9rem;
-  font-size: 0.9375rem;
-  color: var(--color-ink-main);
-  transition: border-color 180ms var(--ease-m3), box-shadow 180ms var(--ease-m3), background-color 180ms var(--ease-m3);
-}
-.m3-field:hover:not(:disabled) {
-  border-color: #cfc3b1;
-}
-.m3-field:focus {
-  outline: none;
-  border-color: var(--color-sage-600);
-  box-shadow: 0 0 0 3px rgba(68, 104, 83, 0.14);
-}
-.m3-field::placeholder {
-  color: var(--color-ink-subtle);
-}
+@layer components {
+  /* Tactile M3 surface & control physics */
+  .m3-surface {
+    background-color: var(--color-card-warm);
+    border: 1px solid var(--color-line-warm);
+    box-shadow: var(--shadow-soft);
+    transition: transform 240ms ease-out, box-shadow 220ms var(--ease-m3);
+  }
 
-/* Auto-sizing multiline composer textarea */
-.m3-composer-textarea {
-  field-sizing: content;
-  width: 100%;
-  min-block-size: 2.5rem;
-  max-block-size: 9rem;
-  resize: none;
-  background: transparent;
-  border: 0;
-  padding: 0.4rem 0.25rem;
-  font-size: 0.925rem;
-  line-height: 1.55;
-  color: var(--color-ink-main);
-}
-.m3-composer-textarea:focus {
-  outline: none;
-}
-.m3-composer-textarea::placeholder {
-  color: var(--color-ink-subtle);
+  @media (prefers-reduced-motion: no-preference) {
+    .m3-pressable {
+      transition: transform 180ms ease-out, background-color 160ms var(--ease-m3), box-shadow 180ms var(--ease-m3), border-color 160ms var(--ease-m3);
+      transition-timing-function: linear(0, 0.55 18%, 1.05 48%, 0.99 72%, 1), var(--ease-m3), var(--ease-m3), var(--ease-m3);
+    }
+    .m3-pressable:active:not(:disabled) {
+      transform: scale(0.975);
+    }
+    .m3-card-interactive:hover {
+      transform: translateY(-2px);
+      box-shadow: var(--shadow-elevated);
+    }
+  }
+
+  /* Unified M3 Input Surface */
+  .m3-field {
+    min-height: 2.75rem;
+    width: 100%;
+    border-radius: var(--radius-block);
+    border: 1px solid var(--color-line-strong);
+    background-color: var(--color-surface-pure);
+    padding: 0.55rem 0.9rem;
+    font-size: var(--text-body);
+    color: var(--color-ink-main);
+    transition: border-color 180ms var(--ease-m3), box-shadow 180ms var(--ease-m3);
+  }
+  .m3-field-sm {
+    min-height: 2.375rem;
+    padding: 0.4rem 0.75rem;
+    font-size: var(--text-label);
+  }
+  textarea.m3-field {
+    min-height: 6.5rem;
+    resize: vertical;
+    line-height: 1.65;
+  }
+  .m3-field:hover:not(:disabled) {
+    border-color: var(--color-ink-muted);
+  }
+  .m3-field:focus {
+    outline: none;
+    border-color: var(--color-sage-600);
+    box-shadow: 0 0 0 3px rgba(68, 104, 83, 0.16);
+  }
+  .m3-field-error {
+    border-color: var(--color-rose-600);
+  }
+  .m3-field-error:focus {
+    border-color: var(--color-rose-600);
+    box-shadow: 0 0 0 3px rgba(185, 56, 44, 0.16);
+  }
+  .m3-field::placeholder {
+    color: var(--color-ink-subtle);
+  }
+
+  /* Auto-sizing multiline composer textarea */
+  .m3-composer-textarea {
+    field-sizing: content;
+    width: 100%;
+    min-block-size: 2.5rem;
+    max-block-size: 9rem;
+    resize: none;
+    background: transparent;
+    border: 0;
+    padding: 0.4rem 0.25rem;
+    font-size: var(--text-body);
+    line-height: 1.6;
+    color: var(--color-ink-main);
+  }
+  .m3-composer-textarea:focus {
+    outline: none;
+  }
+  .m3-composer-textarea::placeholder {
+    color: var(--color-ink-subtle);
+  }
 }
 
 /* Streaming breathing caret */
@@ -167,7 +300,8 @@
 }
 
 /* Native <dialog> top-layer entry & exit animations */
-dialog.m3-dialog {
+dialog.m3-dialog,
+dialog.m3-drawer {
   opacity: 0;
   transition-property: opacity, transform, display, overlay;
   transition-duration: 240ms;
@@ -178,26 +312,38 @@ dialog.m3-dialog {
   dialog.m3-dialog {
     transform: scale(0.96) translateY(8px);
   }
+  dialog.m3-drawer {
+    transform: translateX(24px);
+  }
 }
-dialog.m3-dialog[open]:not([data-closing]) {
+dialog.m3-dialog[open]:not([data-closing]),
+dialog.m3-drawer[open]:not([data-closing]) {
   opacity: 1;
 }
 @media (prefers-reduced-motion: no-preference) {
   dialog.m3-dialog[open]:not([data-closing]) {
     transform: scale(1) translateY(0);
   }
+  dialog.m3-drawer[open]:not([data-closing]) {
+    transform: translateX(0);
+  }
 }
 @starting-style {
-  dialog.m3-dialog[open]:not([data-closing]) {
+  dialog.m3-dialog[open]:not([data-closing]),
+  dialog.m3-drawer[open]:not([data-closing]) {
     opacity: 0;
   }
   @media (prefers-reduced-motion: no-preference) {
     dialog.m3-dialog[open]:not([data-closing]) {
       transform: scale(0.96) translateY(8px);
     }
+    dialog.m3-drawer[open]:not([data-closing]) {
+      transform: translateX(24px);
+    }
   }
 }
-dialog.m3-dialog::backdrop {
+dialog.m3-dialog::backdrop,
+dialog.m3-drawer::backdrop {
   background-color: rgb(37 35 31 / 0);
   backdrop-filter: blur(0px);
   transition-property: background-color, backdrop-filter, display, overlay;
@@ -205,12 +351,14 @@ dialog.m3-dialog::backdrop {
   transition-timing-function: var(--ease-m3);
   transition-behavior: allow-discrete;
 }
-dialog.m3-dialog[open]:not([data-closing])::backdrop {
+dialog.m3-dialog[open]:not([data-closing])::backdrop,
+dialog.m3-drawer[open]:not([data-closing])::backdrop {
   background-color: rgb(37 35 31 / 0.42);
   backdrop-filter: blur(4px);
 }
 @starting-style {
-  dialog.m3-dialog[open]:not([data-closing])::backdrop {
+  dialog.m3-dialog[open]:not([data-closing])::backdrop,
+  dialog.m3-drawer[open]:not([data-closing])::backdrop {
     background-color: rgb(37 35 31 / 0);
     backdrop-filter: blur(0px);
   }
@@ -330,8 +478,8 @@ dialog.m3-dialog[open]:not([data-closing])::backdrop {
   margin: 0.24rem 0;
 }
 .md-prose strong {
-  font-weight: 700;
-  color: #1f2b24;
+  font-weight: 600;
+  color: var(--color-sage-800);
 }
 .md-prose a {
   color: var(--color-sage-700);
@@ -349,7 +497,27 @@ dialog.m3-dialog[open]:not([data-closing])::backdrop {
   border-radius: 9999px;
   background: var(--color-sage-tint);
   color: var(--color-sage-700);
-  font-size: 0.76em;
+  font-size: var(--text-caption);
   font-weight: 600;
-  border: 1px solid #cde0d3;
+  border: 1px solid var(--color-sage-200);
+}
+
+@media print {
+  html,
+  body,
+  #app,
+  .h-screen,
+  .h-full {
+    height: auto !important;
+    width: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .m3-surface {
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
 }

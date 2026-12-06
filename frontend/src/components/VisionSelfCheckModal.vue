@@ -1,6 +1,9 @@
 <script setup>
-import { computed, reactive, ref, watch } from "vue";
-import { X, Grid3x3, Droplets, RotateCcw, Sparkles, CheckCircle2 } from "lucide-vue-next";
+import { computed, reactive, ref } from "vue";
+import { X, Grid3x3, Droplets, RotateCcw, Sparkles, CheckCircle2, Sun, Moon } from "lucide-vue-next";
+import { useDialogAnimation } from "../composables/useDialogAnimation";
+import SegmentedControl from "./ui/SegmentedControl.vue";
+import AppButton from "./ui/AppButton.vue";
 
 const props = defineProps({
   open: {
@@ -22,8 +25,18 @@ const emit = defineEmits(["close", "submit-check"]);
 const dialogRef = ref(null);
 const activeTool = ref(props.initialTool); // amsler | dryeye
 
-// Tool 1: Amsler Grid (16 x 16 cells)
-const GRID_N = 16;
+const toolOptions = [
+  { value: "amsler", label: "黄斑阿姆斯勒方格表", icon: Grid3x3 },
+  { value: "dryeye", label: "干眼与视疲劳自评", icon: Droplets },
+];
+
+const eyeOptions = [
+  { value: "left", label: "测左眼（遮住右眼）" },
+  { value: "right", label: "测右眼（遮住左眼）" },
+];
+
+// Tool 1: Standard 20 x 20 Amsler Grid
+const GRID_N = 20;
 const amslerEye = ref(props.initialEye);
 const amslerDark = ref(false);
 const markedCells = reactive(new Set());
@@ -46,36 +59,15 @@ const scoreOptions = [
   { val: 3, label: "持续" },
 ];
 
-watch(
+const { onDialogBackdropClick } = useDialogAnimation(
+  dialogRef,
   () => props.open,
-  (isOpen) => {
-    const dlg = dialogRef.value;
-    if (!dlg) return;
-    if (isOpen) {
-      activeTool.value = props.initialTool || "amsler";
-      amslerEye.value = props.initialEye || "left";
-      if (!dlg.open) {
-        dlg.removeAttribute("data-closing");
-        dlg.showModal();
-      }
-    } else if (dlg.open) {
-      dlg.close();
-    }
-  }
+  () => {
+    activeTool.value = props.initialTool || "amsler";
+    amslerEye.value = props.initialEye || "left";
+  },
+  () => emit("close")
 );
-
-function onDialogClick(event) {
-  const dlg = dialogRef.value;
-  if (!dlg || "closedBy" in HTMLDialogElement.prototype) return;
-  if (event.target !== dlg) return;
-  const rect = dlg.getBoundingClientRect();
-  const inside =
-    rect.top <= event.clientY &&
-    event.clientY <= rect.top + rect.height &&
-    rect.left <= event.clientX &&
-    event.clientX <= rect.left + rect.width;
-  if (!inside) emit("close");
-}
 
 function cellIndexList() {
   return Array.from({ length: GRID_N * GRID_N }, (_, i) => i);
@@ -115,7 +107,7 @@ const amslerRegions = computed(() => {
   for (const idx of markedCells) {
     const row = Math.floor(idx / GRID_N);
     const col = idx % GRID_N;
-    if (row >= 6 && row <= 9 && col >= 6 && col <= 9) {
+    if (row >= 8 && row <= 11 && col >= 8 && col <= 11) {
       zones.add("中心注视区");
     } else {
       const v = row < GRID_N / 2 ? "上方" : "下方";
@@ -135,7 +127,8 @@ const dryEvaluation = computed(() => {
   if (s <= 3) {
     return {
       level: "舒适平稳",
-      tone: "bg-sage-tint text-sage-800 border-[#c9dec9]",
+      tone: "bg-sage-tint text-sage-800 border-sage-200",
+      barClass: "bg-sage-600",
       hint: "眼表与调节状态整体平稳，继续保持用眼 40 分钟远眺休息的好习惯即可。",
     };
   }
@@ -143,12 +136,14 @@ const dryEvaluation = computed(() => {
     return {
       level: "轻度视疲劳 / 泪膜波动",
       tone: "bg-apricot-tint text-apricot-700 border-apricot-soft",
+      barClass: "bg-apricot-500",
       hint: "存在轻度干眼或用眼疲劳倾向，建议减少关灯看屏、适当热敷眼睑，必要时咨询医生选用无防腐剂人工泪液。",
     };
   }
   return {
     level: "中重度干眼倾向关注",
-    tone: "bg-[#FDECEB] text-[#9E2A2B] border-[#F6C8C5]",
+    tone: "bg-rose-soft text-rose-700 border-rose-line",
+    barClass: "bg-rose-600",
     hint: "干眼与眼表刺激症状较明显，建议门诊加做泪液分泌试验（Schirmer）及睑板腺红外成像排查。",
   };
 });
@@ -188,9 +183,9 @@ function submitDryEyeToAgent() {
   <dialog
     ref="dialogRef"
     closedby="any"
-    aria-label="居家视功能互动自测舱"
-    class="m3-dialog m-auto max-h-[92vh] w-[94vw] max-w-2xl overflow-hidden rounded-[30px] border border-line-warm bg-cream-canvas p-0 text-ink-main shadow-2xl"
-    @click="onDialogClick"
+    aria-label="居家视力自测"
+    class="m3-dialog m-auto max-h-[92vh] w-[94vw] max-w-2xl overflow-hidden rounded-card border border-line-warm bg-cream-canvas p-0 text-ink-main shadow-2xl"
+    @click="onDialogBackdropClick"
     @close="emit('close')"
     @cancel.prevent="emit('close')"
     @pointerup="stopPaint"
@@ -198,101 +193,74 @@ function submitDryEyeToAgent() {
     <div class="flex max-h-[92vh] flex-col">
       <!-- Header -->
       <header class="flex items-center justify-between gap-3 border-b border-line-warm bg-card-warm px-5 py-3.5">
-        <div>
-          <h2 class="text-base font-bold text-ink-main">居家视功能互动自测舱</h2>
-          <p class="text-[11px] text-ink-muted">涵盖黄斑变形筛查与眼表干眼自评，结果可一键交由健康管家综合解读</p>
-        </div>
-        <button
-          type="button"
+        <h2 class="text-title-sm font-semibold text-ink-main">居家视力自测</h2>
+        <AppButton
+          variant="ghost"
+          size="sm"
+          icon-only
           aria-label="关闭自测窗口"
-          class="m3-pressable inline-flex h-9 w-9 items-center justify-center rounded-full bg-oat-low text-ink-main hover:bg-oat-hover"
           @click="emit('close')"
         >
           <X class="h-4 w-4" />
-        </button>
+        </AppButton>
       </header>
 
       <!-- Tool Switcher Pill -->
       <div class="border-b border-line-subtle bg-oat-low/65 px-5 py-2.5">
-        <div class="relative mx-auto grid max-w-md grid-cols-2 rounded-full bg-card-warm p-1 shadow-2xs">
-          <span
-            aria-hidden="true"
-            class="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full bg-sage-600 shadow-xs transition-transform duration-250 ease-[cubic-bezier(0.2,0,0,1)]"
-            :style="{ transform: activeTool === 'dryeye' ? 'translateX(100%)' : 'translateX(0%)' }"
-          />
-          <button
-            type="button"
-            class="relative z-10 inline-flex min-h-8 items-center justify-center gap-1.5 rounded-full text-xs font-bold transition-colors"
-            :class="activeTool === 'amsler' ? 'text-white' : 'text-ink-muted hover:text-ink-main'"
-            @click="activeTool = 'amsler'"
-          >
-            <Grid3x3 class="h-3.5 w-3.5" />
-            <span>黄斑阿姆斯勒方格表</span>
-          </button>
-          <button
-            type="button"
-            class="relative z-10 inline-flex min-h-8 items-center justify-center gap-1.5 rounded-full text-xs font-bold transition-colors"
-            :class="activeTool === 'dryeye' ? 'text-white' : 'text-ink-muted hover:text-ink-main'"
-            @click="activeTool = 'dryeye'"
-          >
-            <Droplets class="h-3.5 w-3.5" />
-            <span>干眼与视疲劳自评</span>
-          </button>
-        </div>
+        <SegmentedControl
+          v-model="activeTool"
+          :options="toolOptions"
+          surface="card"
+          size="sm"
+          aria-label="选择自测工具"
+          class="mx-auto w-full max-w-md"
+        />
       </div>
 
       <!-- Body -->
       <div class="stable-scroll flex-1 overflow-y-auto p-5">
-        <!-- TOOL 1: AMSLER GRID -->
+        <!-- TOOL 1: 20x20 AMSLER GRID -->
         <div v-if="activeTool === 'amsler'" class="space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-card-warm px-4 py-3 text-xs border border-line-subtle">
-            <div class="inline-flex rounded-full bg-oat-low p-0.5">
-              <button
-                type="button"
-                class="rounded-full px-3 py-1 font-semibold transition-colors"
-                :class="amslerEye === 'left' ? 'bg-sage-600 text-white' : 'text-ink-muted'"
-                @click="amslerEye = 'left'"
-              >
-                测左眼（请遮住右眼）
-              </button>
-              <button
-                type="button"
-                class="rounded-full px-3 py-1 font-semibold transition-colors"
-                :class="amslerEye === 'right' ? 'bg-sage-600 text-white' : 'text-ink-muted'"
-                @click="amslerEye = 'right'"
-              >
-                测右眼（请遮住左眼）
-              </button>
-            </div>
+          <div class="flex flex-wrap items-center justify-between gap-2.5 rounded-block border border-line-subtle bg-card-warm px-3.5 py-2.5">
+            <SegmentedControl
+              v-model="amslerEye"
+              :options="eyeOptions"
+              size="sm"
+              semantics="group"
+              aria-label="选择测试眼别"
+            />
 
             <div class="flex items-center gap-2">
-              <button
-                type="button"
-                class="rounded-full border border-line-warm bg-oat-low px-3 py-1 font-medium text-ink-main hover:bg-oat-surface"
+              <AppButton
+                variant="secondary"
+                size="sm"
                 @click="amslerDark = !amslerDark"
               >
-                {{ amslerDark ? "切换白底黑线" : "切换暗室亮线" }}
-              </button>
-              <button
-                type="button"
-                class="inline-flex items-center gap-1 rounded-full border border-line-warm bg-white px-3 py-1 font-medium text-ink-muted hover:bg-oat-low"
+                <Sun v-if="amslerDark" class="h-3.5 w-3.5 text-apricot-700" />
+                <Moon v-else class="h-3.5 w-3.5 text-ink-muted" />
+                <span>{{ amslerDark ? "白底黑线" : "暗室亮线" }}</span>
+              </AppButton>
+              <AppButton
+                variant="secondary"
+                size="sm"
                 @click="clearAmsler"
               >
-                <RotateCcw class="h-3 w-3" />
+                <RotateCcw class="h-3.5 w-3.5" />
                 <span>清空</span>
-              </button>
+              </AppButton>
             </div>
           </div>
 
-          <p class="text-center text-xs leading-relaxed text-ink-muted">
-            请佩戴日常阅读眼镜，距屏幕约 30 厘米，单眼紧盯中央圆点。若余光看到方格有<strong class="text-ink-main">弯曲、波浪、缺损或发暗</strong>，请直接点击或涂抹对应格子。
+          <p class="text-center text-body-sm text-ink-muted">
+            距屏幕约 30 厘米单眼注视中心点，点击或涂抹发弯、发暗的方格。
           </p>
 
-          <!-- Interactive 16x16 Amsler Grid -->
+          <!-- Interactive 20x20 Amsler Grid -->
           <div class="flex justify-center">
             <div
-              class="relative grid aspect-square w-full max-w-[320px] select-none grid-cols-16 overflow-hidden rounded-2xl border-2 touch-none"
-              :class="amslerDark ? 'border-stone-600 bg-[#181715]' : 'border-[#8b8378] bg-[#fffdf9]'"
+              class="relative grid aspect-square w-full max-w-[360px] select-none overflow-hidden rounded-block border-2 touch-none"
+              :class="amslerDark ? 'border-stone-500 bg-night-stage' : 'border-line-strong bg-card-warm'"
+              style="grid-template-columns: repeat(20, minmax(0, 1fr))"
               @pointerleave="stopPaint"
             >
               <button
@@ -304,7 +272,9 @@ function submitDryEyeToAgent() {
                 :class="[
                   amslerDark ? 'border-stone-600/80' : 'border-stone-400/75',
                   markedCells.has(idx)
-                    ? 'bg-apricot-500/65'
+                    ? amslerDark
+                      ? 'bg-apricot-500/85'
+                      : 'bg-apricot-500/65'
                     : 'hover:bg-sage-500/15',
                 ]"
                 @pointerdown.prevent="startPaint(idx)"
@@ -320,24 +290,25 @@ function submitDryEyeToAgent() {
             </div>
           </div>
 
-          <div class="rounded-2xl border border-line-subtle bg-card-warm px-4 py-3 text-xs">
+          <div class="rounded-block border border-line-subtle bg-card-warm px-4 py-3 text-label">
             <div v-if="markedCells.size === 0" class="flex items-center gap-2 text-sage-800">
-              <CheckCircle2 class="h-4 w-4 text-sage-600" />
-              <span>当前未标记变形或暗点区域（若线条全部笔直清晰，可直接点击下方提交留存基线）。</span>
+              <CheckCircle2 class="h-4 w-4 shrink-0 text-sage-600" />
+              <span>未标记变形或暗点区域</span>
             </div>
-            <div v-else class="text-apricot-700 font-semibold">
+            <div v-else class="font-semibold text-apricot-700">
               已标记 {{ markedCells.size }} 处异常网格，主要位于：{{ amslerRegions.join("、") }}
             </div>
           </div>
 
-          <button
-            type="button"
-            class="m3-pressable flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl bg-sage-600 px-5 text-sm font-bold text-white hover:bg-sage-700"
+          <AppButton
+            variant="primary"
+            size="lg"
+            class="w-full"
             @click="submitAmslerToAgent"
           >
             <Sparkles class="h-4 w-4" />
             <span>请眼健康管家结合档案解读自测结果</span>
-          </button>
+          </AppButton>
         </div>
 
         <!-- TOOL 2: DRY EYE & VISUAL FATIGUE -->
@@ -346,15 +317,15 @@ function submitDryEyeToAgent() {
             <div
               v-for="(q, qIdx) in dryQuestions"
               :key="q.id"
-              class="rounded-2xl border border-line-subtle bg-card-warm p-4"
+              class="rounded-block border border-line-subtle bg-card-warm p-4"
             >
-              <p class="text-xs font-bold text-ink-main">{{ qIdx + 1 }}. {{ q.text }}</p>
-              <div class="mt-2.5 grid grid-cols-4 gap-2">
+              <p class="text-body-sm font-semibold text-ink-main">{{ qIdx + 1 }}. {{ q.text }}</p>
+              <div class="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <button
                   v-for="opt in scoreOptions"
                   :key="opt.val"
                   type="button"
-                  class="m3-pressable rounded-xl border py-1.5 text-xs font-semibold transition-all"
+                  class="m3-pressable min-h-9 rounded-chip border py-1.5 text-label font-semibold transition-all"
                   :class="
                     dryScores[q.id] === opt.val
                       ? 'border-sage-600 bg-sage-600 text-white shadow-2xs'
@@ -368,22 +339,32 @@ function submitDryEyeToAgent() {
             </div>
           </div>
 
-          <div class="rounded-2xl border p-4 text-xs" :class="dryEvaluation.tone">
+          <div class="rounded-block border p-4 text-label" :class="dryEvaluation.tone">
             <div class="flex items-center justify-between font-bold">
               <span>评估倾向：{{ dryEvaluation.level }}</span>
               <span class="tabular-nums">{{ dryTotal }} / 15 分</span>
             </div>
-            <p class="mt-1.5 leading-relaxed">{{ dryEvaluation.hint }}</p>
+            <!-- 15-step visual score bar -->
+            <div class="mt-2.5 grid grid-cols-15 gap-1" aria-hidden="true">
+              <span
+                v-for="step in 15"
+                :key="step"
+                class="h-1.5 rounded-full transition-colors"
+                :class="step <= dryTotal ? dryEvaluation.barClass : 'bg-surface-pure/70'"
+              />
+            </div>
+            <p class="mt-2.5 text-body-sm leading-relaxed">{{ dryEvaluation.hint }}</p>
           </div>
 
-          <button
-            type="button"
-            class="m3-pressable flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl bg-sage-600 px-5 text-sm font-bold text-white hover:bg-sage-700"
+          <AppButton
+            variant="primary"
+            size="lg"
+            class="w-full"
             @click="submitDryEyeToAgent"
           >
             <Sparkles class="h-4 w-4" />
             <span>请眼健康管家定制护眼与排查建议</span>
-          </button>
+          </AppButton>
         </div>
       </div>
     </div>

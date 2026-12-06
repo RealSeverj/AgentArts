@@ -1,5 +1,7 @@
 <script setup>
-defineProps({
+import { onBeforeUnmount, ref, watch } from "vue";
+
+const props = defineProps({
   visible: {
     type: Boolean,
     default: false,
@@ -20,19 +22,46 @@ defineProps({
     type: Boolean,
     default: false,
   },
+  delayMs: {
+    type: Number,
+    default: 150,
+  },
 });
+
+const shown = ref(Boolean(props.visible));
+let delayTimer = 0;
+
+watch(
+  () => props.visible,
+  (val) => {
+    clearTimeout(delayTimer);
+    if (!val) {
+      shown.value = false;
+      return;
+    }
+    if (props.delayMs <= 0) {
+      shown.value = true;
+      return;
+    }
+    delayTimer = window.setTimeout(() => {
+      if (props.visible) shown.value = true;
+    }, props.delayMs);
+  }
+);
+
+onBeforeUnmount(() => clearTimeout(delayTimer));
 </script>
 
 <template>
   <Transition name="loader-fade">
     <div
-      v-if="visible"
+      v-if="shown"
       role="status"
       aria-live="polite"
       class="z-40 flex flex-col items-center justify-center px-6 text-center"
       :class="[
         fullscreen ? 'fixed inset-0' : 'absolute inset-0',
-        translucent ? 'bg-cream-canvas/75 backdrop-blur-sm' : 'bg-cream-canvas/94 backdrop-blur-md',
+        translucent ? 'bg-cream-canvas/80 backdrop-blur-sm' : 'bg-cream-canvas/95 backdrop-blur-md',
       ]"
     >
       <!-- Dual-ring organic iris loader -->
@@ -48,10 +77,10 @@ defineProps({
         <span class="h-3 w-3 rounded-full bg-sage-600 animate-pulse" />
       </div>
 
-      <p class="mt-4 text-sm font-bold tracking-wide text-ink-main">
+      <p class="mt-4 text-body-sm font-semibold tracking-wide text-ink-main">
         {{ label }}
       </p>
-      <p v-if="sublabel" class="mt-1 text-xs text-ink-muted">
+      <p v-if="sublabel" class="mt-1 text-caption text-ink-muted">
         {{ sublabel }}
       </p>
     </div>

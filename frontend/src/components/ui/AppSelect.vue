@@ -97,7 +97,7 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", handleOutside)
     <label
       v-if="label"
       :for="id || undefined"
-      class="mb-1.5 block text-xs font-semibold text-ink-muted"
+      class="mb-1.5 block text-label font-medium text-ink-main"
     >
       {{ label }}
     </label>
@@ -109,9 +109,9 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", handleOutside)
       :aria-expanded="open"
       aria-haspopup="listbox"
       :disabled="disabled"
-      class="flex w-full items-center justify-between gap-2 rounded-2xl border border-line-warm bg-white text-left text-ink-main transition-all duration-150 hover:border-[#cfc3b1] disabled:cursor-not-allowed disabled:opacity-55"
+      class="flex w-full items-center justify-between gap-2 rounded-block border border-line-strong bg-surface-pure text-left text-ink-main transition-all duration-150 hover:border-ink-muted disabled:cursor-not-allowed disabled:opacity-50"
       :class="[
-        size === 'sm' ? 'min-h-9 px-3 py-1.5 text-xs' : 'min-h-11 px-3.5 py-2 text-sm',
+        size === 'sm' ? 'min-h-9 px-3 py-1.5 text-label' : 'min-h-11 px-3.5 py-2 text-body',
         open ? 'border-sage-600 ring-3 ring-sage-600/15' : '',
       ]"
       @click="toggle"
@@ -130,14 +130,14 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", handleOutside)
       <ul
         v-if="open"
         role="listbox"
-        class="absolute left-0 right-0 z-50 mt-1.5 max-h-64 overflow-y-auto rounded-2xl border border-line-warm bg-card-warm p-1.5 shadow-lg"
+        class="absolute left-0 right-0 z-50 mt-1.5 max-h-64 overflow-y-auto rounded-block border border-line-warm bg-card-warm p-1.5 shadow-elevated"
       >
         <li
           v-for="(opt, idx) in options"
           :key="String(opt.value)"
           role="option"
           :aria-selected="String(opt.value) === String(modelValue)"
-          class="flex cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-sm transition-colors"
+          class="flex cursor-pointer items-center justify-between gap-2 rounded-chip px-3 py-2 text-body-sm transition-colors"
           :class="[
             opt.disabled ? 'cursor-not-allowed opacity-45' : '',
             String(opt.value) === String(modelValue)
@@ -145,13 +145,14 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", handleOutside)
               : activeIdx === idx
                 ? 'bg-oat-low text-ink-main'
                 : 'text-ink-main hover:bg-oat-low',
+            activeIdx === idx ? 'ring-1 ring-inset ring-sage-600/35' : '',
           ]"
           @mouseenter="activeIdx = idx"
           @click="choose(opt)"
         >
           <div class="min-w-0">
-            <div class="truncate" :class="size === 'sm' ? 'text-xs' : 'text-sm'">{{ opt.label }}</div>
-            <div v-if="opt.hint" class="truncate text-[11px] font-normal text-ink-subtle">{{ opt.hint }}</div>
+            <div class="truncate" :class="size === 'sm' ? 'text-label' : 'text-body-sm'">{{ opt.label }}</div>
+            <div v-if="opt.hint" class="truncate text-caption font-normal text-ink-subtle">{{ opt.hint }}</div>
           </div>
           <Check
             v-if="String(opt.value) === String(modelValue)"

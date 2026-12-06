@@ -1,6 +1,7 @@
 <script setup>
 import { nextTick, ref, watch } from "vue";
 import { Send } from "lucide-vue-next";
+import { appState } from "../../composables/useAppState";
 
 const props = defineProps({
   modelValue: {
@@ -9,7 +10,7 @@ const props = defineProps({
   },
   placeholder: {
     type: String,
-    default: "输入想咨询的问题，Enter 发送，Shift+Enter 换行...",
+    default: "输入问题...",
   },
   disabled: {
     type: Boolean,
@@ -60,6 +61,11 @@ function submit() {
   nextTick(resizeFallback);
 }
 
+function toggleBackend() {
+  if (!appState.cloudAvailable) return;
+  appState.backend = appState.backend === "cloud" ? "local" : "cloud";
+}
+
 watch(
   () => props.modelValue,
   () => nextTick(resizeFallback)
@@ -67,17 +73,17 @@ watch(
 </script>
 
 <template>
-  <div class="border-t border-line-subtle bg-card-warm/95" :class="compact ? 'px-3 py-3' : 'px-4 py-3.5 sm:px-5'">
+  <div class="border-t border-line-subtle bg-card-warm" :class="compact ? 'px-3 py-3' : 'px-4 py-3.5 sm:px-5'">
     <div
       v-if="quickPrompts?.length"
-      class="mb-2.5 flex snap-x gap-1.5 overflow-x-auto pb-0.5"
+      class="scroll-fade-x mb-2.5 flex snap-x gap-1.5 overflow-x-auto px-1 pb-0.5"
     >
       <button
         v-for="item in quickPrompts"
         :key="item.label"
         type="button"
         :disabled="disabled"
-        class="m3-pressable shrink-0 snap-start rounded-full border border-line-warm bg-oat-low px-3 py-1 text-xs font-medium text-ink-main transition-colors hover:border-sage-500/40 hover:bg-sage-soft hover:text-sage-800 disabled:opacity-50"
+        class="m3-pressable shrink-0 snap-start rounded-full border border-line-warm bg-oat-low px-3.5 py-1.5 text-label font-medium text-ink-main transition-colors hover:border-sage-500/40 hover:bg-sage-soft hover:text-sage-800 disabled:cursor-not-allowed disabled:opacity-50"
         @click="emit('pick-prompt', item)"
       >
         {{ item.label }}
@@ -85,7 +91,7 @@ watch(
     </div>
 
     <form
-      class="flex items-end gap-2 rounded-[24px] border border-line-warm bg-white px-3.5 py-2 shadow-2xs transition-all focus-within:border-sage-600 focus-within:ring-3 focus-within:ring-sage-600/12"
+      class="flex items-end gap-2 rounded-card border border-line-strong bg-surface-pure px-3.5 py-2 shadow-2xs transition-all focus-within:border-sage-600 focus-within:ring-3 focus-within:ring-sage-600/15"
       @submit.prevent="submit"
     >
       <label :for="inputId" class="sr-only">{{ placeholder }}</label>
@@ -97,19 +103,26 @@ watch(
         :placeholder="placeholder"
         rows="1"
         class="m3-composer-textarea flex-1"
-        :class="compact ? '!text-xs !min-block-size-[2rem]' : ''"
+        :class="compact ? '!min-h-8 !text-body-sm' : ''"
         @input="onInput"
         @keydown="onKeydown"
       />
       <button
+        v-if="appState.cloudAvailable"
+        type="button"
+        class="mb-0.5 shrink-0 rounded-full px-2.5 py-1 text-caption font-medium text-ink-muted transition-colors hover:bg-oat-low hover:text-ink-main"
+        :title="appState.backend === 'cloud' ? '当前使用云端协同，点击切换本地模式' : '当前使用本地模式，点击切换云端协同'"
+        @click="toggleBackend"
+      >
+        {{ appState.backend === "cloud" ? "云端" : "本地" }}
+      </button>
+      <button
         type="submit"
         :disabled="disabled || !modelValue.trim()"
-        class="m3-pressable inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-sage-600 font-bold text-white transition-all hover:bg-sage-700 disabled:opacity-45"
-        :class="compact ? 'h-9 w-9' : 'h-10 px-4 text-xs'"
+        class="m3-pressable inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-sage-600 text-white transition-all hover:bg-sage-700 disabled:cursor-not-allowed disabled:opacity-45"
         aria-label="发送消息"
       >
         <Send class="h-4 w-4" />
-        <span v-if="!compact">发送</span>
       </button>
     </form>
   </div>

@@ -1,6 +1,9 @@
 <script setup>
 import { ref, watch } from "vue";
 import { X, ExternalLink, Printer } from "lucide-vue-next";
+import { useDialogAnimation } from "../composables/useDialogAnimation";
+import OpticalLoader from "./ui/OpticalLoader.vue";
+import AppButton from "./ui/AppButton.vue";
 
 const props = defineProps({
   open: {
@@ -20,72 +23,25 @@ const props = defineProps({
 const emit = defineEmits(["close"]);
 const dialogRef = ref(null);
 const frameRef = ref(null);
-
-let supportsDisplayTransition;
-function canTransitionDisplay() {
-  if (supportsDisplayTransition !== undefined) return supportsDisplayTransition;
-  if (!window.CSS?.supports?.("transition-behavior", "allow-discrete") || !document.body) {
-    supportsDisplayTransition = false;
-    return false;
-  }
-  const probe = document.createElement("div");
-  probe.style.cssText = "transition: display 1s allow-discrete !important; display: block;";
-  document.body.appendChild(probe);
-  getComputedStyle(probe).display;
-  probe.style.display = "none";
-  supportsDisplayTransition = getComputedStyle(probe).display === "block";
-  probe.remove();
-  return supportsDisplayTransition;
-}
-
-function supportsTopLayerExit() {
-  return Boolean(window.CSS?.supports?.("overlay", "auto") && canTransitionDisplay());
-}
-
-async function closeWithAnimation(dlg) {
-  if (!dlg || !dlg.open) return;
-  if (!supportsTopLayerExit()) {
-    dlg.setAttribute("data-closing", "");
-    const anims = dlg.getAnimations?.({ subtree: true }) || [];
-    if (anims.length > 0) {
-      await Promise.race([
-        Promise.allSettled(anims.map((a) => a.finished)),
-        new Promise((resolve) => setTimeout(resolve, 350)),
-      ]);
-    }
-    dlg.removeAttribute("data-closing");
-  }
-  if (dlg.open) dlg.close();
-}
+const frameLoading = ref(false);
 
 watch(
-  () => props.open,
-  (isOpen) => {
-    const dlg = dialogRef.value;
-    if (!dlg) return;
-    if (isOpen && !dlg.open) {
-      dlg.removeAttribute("data-closing");
-      dlg.showModal();
-    } else if (!isOpen && dlg.open) {
-      closeWithAnimation(dlg);
+  () => [props.open, props.url],
+  ([isOpen, url]) => {
+    if (isOpen && url) {
+      frameLoading.value = true;
+    } else {
+      frameLoading.value = false;
     }
   }
 );
 
-function onDialogClick(event) {
-  const dlg = dialogRef.value;
-  if (!dlg || "closedBy" in HTMLDialogElement.prototype) return;
-  if (event.target !== dlg) return;
-  const rect = dlg.getBoundingClientRect();
-  const inside =
-    rect.top <= event.clientY &&
-    event.clientY <= rect.top + rect.height &&
-    rect.left <= event.clientX &&
-    event.clientX <= rect.left + rect.width;
-  if (!inside) {
-    emit("close");
-  }
-}
+const { onDialogBackdropClick } = useDialogAnimation(
+  dialogRef,
+  () => props.open,
+  null,
+  () => emit("close")
+);
 
 function printReport() {
   try {
@@ -101,54 +57,59 @@ function printReport() {
     ref="dialogRef"
     closedby="any"
     :aria-label="title"
-    class="m3-dialog m-auto h-[90vh] w-[94vw] max-w-5xl rounded-[28px] border border-line-warm bg-cream-canvas p-0 text-ink-main shadow-2xl"
-    @click="onDialogClick"
+    class="m3-drawer m-0 ml-auto h-dvh max-h-dvh w-full max-w-none border-0 bg-cream-canvas p-0 text-ink-main shadow-2xl sm:w-[min(960px,92vw)] sm:rounded-l-card sm:border-l sm:border-line-warm"
+    @click="onDialogBackdropClick"
     @close="emit('close')"
     @cancel.prevent="emit('close')"
   >
-    <div class="flex h-full flex-col overflow-hidden rounded-[28px]">
-      <header class="flex flex-wrap items-center justify-between gap-2 border-b border-line-warm bg-card-warm px-5 py-3.5">
-        <div>
-          <h2 class="text-base font-bold text-ink-main">{{ title }}</h2>
-          <p class="text-xs text-ink-muted">支持直接打印或导出标准化 A4 PDF 报告</p>
-        </div>
-        <div class="flex items-center gap-2">
-          <button
-            type="button"
-            class="m3-pressable inline-flex min-h-10 items-center gap-1.5 rounded-full bg-sage-600 px-4 text-xs font-semibold text-white hover:bg-sage-700"
-            @click="printReport"
-          >
+    <div class="flex h-full flex-col overflow-hidden sm:rounded-l-card">
+      <header class="flex items-center justify-between gap-3 border-b border-line-warm bg-card-warm px-4 py-3 sm:px-5 sm:py-3.5">
+        <h2 class="min-w-0 truncate text-title-sm font-semibold text-ink-main">{{ title }}</h2>
+        <div class="flex shrink-0 items-center gap-2">
+          <AppButton variant="primary" size="sm" @click="printReport">
             <Printer class="h-4 w-4" />
             <span>打印 / 导出 PDF</span>
-          </button>
-          <a
+          </AppButton>
+          <AppButton
             v-if="url"
+            as="a"
             :href="url"
             target="_blank"
             rel="noopener noreferrer"
-            class="m3-pressable inline-flex min-h-10 items-center gap-1.5 rounded-full border border-line-warm bg-white px-3.5 text-xs font-semibold text-ink-main hover:bg-oat-surface"
+            variant="secondary"
+            size="sm"
+            aria-label="新窗口打开报告"
+            title="新窗口打开报告"
           >
-            <ExternalLink class="h-3.5 w-3.5" />
-            <span>新窗口打开</span>
-          </a>
-          <button
-            type="button"
+            <ExternalLink class="h-4 w-4" />
+            <span class="hidden sm:inline">新窗口打开</span>
+          </AppButton>
+          <AppButton
+            variant="ghost"
+            size="sm"
+            icon-only
             aria-label="关闭报告预览"
-            class="m3-pressable inline-flex h-10 w-10 items-center justify-center rounded-full bg-oat-surface text-ink-main hover:bg-oat-hover"
             @click="emit('close')"
           >
             <X class="h-5 w-5" />
-          </button>
+          </AppButton>
         </div>
       </header>
 
-      <div class="flex-1 bg-white">
+      <div class="relative flex-1 bg-surface-pure">
+        <OpticalLoader
+          :visible="frameLoading"
+          translucent
+          :delay-ms="0"
+          label="正在载入标准 A4 报告..."
+        />
         <iframe
           v-if="open && url"
           ref="frameRef"
           :src="url"
           :title="title"
           class="h-full w-full border-0"
+          @load="frameLoading = false"
         />
       </div>
     </div>

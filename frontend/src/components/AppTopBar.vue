@@ -1,41 +1,37 @@
 <script setup>
-import { computed } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
-  Eye,
-  Home,
-  HeartHandshake,
-  Stethoscope,
-  Camera,
-  BookOpen,
   PanelRightOpen,
   PanelRightClose,
   ArrowRight,
   LogOut,
+  ChevronDown,
+  Check,
 } from "lucide-vue-next";
 import { appState, setPatientPhone } from "../composables/useAppState";
-import SystemStatusPopover from "./ui/SystemStatusPopover.vue";
+import AppButton from "./ui/AppButton.vue";
 
 const route = useRoute();
 const router = useRouter();
+const mobileNavOpen = ref(false);
+const mobileNavRef = ref(null);
 
 const navItems = [
-  { name: "landing", path: "/", label: "总入口", icon: Home, subtitle: "眼底筛查与全流程随访系统" },
-  { name: "patient", path: "/patient", label: "患者空间", icon: HeartHandshake, subtitle: "个人眼健康随访空间" },
-  { name: "doctor", path: "/doctor", label: "医生工作站", icon: Stethoscope, subtitle: "眼科临床辅助阅片工作站" },
-  { name: "imaging", path: "/imaging", label: "拍片室", icon: Camera, subtitle: "医院眼科拍片室 · 双目取景采集端" },
-  { name: "knowledge", path: "/knowledge", label: "眼科知识库", icon: BookOpen, subtitle: "Agent 共管医患双视角科普智库" },
+  { name: "landing", path: "/", label: "总入口" },
+  { name: "patient", path: "/patient", label: "患者空间" },
+  { name: "doctor", path: "/doctor", label: "医生工作站" },
+  { name: "imaging", path: "/imaging", label: "拍片室" },
+  { name: "knowledge", path: "/knowledge", label: "知识库" },
 ];
 
-const activeIndex = computed(() => {
-  const idx = navItems.findIndex((it) => it.name === route.name);
-  return idx >= 0 ? idx : 0;
-});
-
-const currentSubtitle = computed(() => navItems[activeIndex.value]?.subtitle || "眼底筛查与全流程随访系统");
+const currentItem = computed(
+  () => navItems.find((it) => it.name === route.name) || navItems[0]
+);
 
 function navigateTo(item) {
-  if (item.path === route.path) return;
+  mobileNavOpen.value = false;
+  if (!item || item.path === route.path) return;
   const targetPhone = (appState.activePatientPhone || appState.patientPhone || "").trim();
   const target =
     (item.name === "doctor" || item.name === "imaging") && targetPhone
@@ -53,89 +49,126 @@ function logoutPatient() {
   setPatientPhone("");
   router.push("/");
 }
+
+function handleOutside(e) {
+  if (mobileNavRef.value && !mobileNavRef.value.contains(e.target)) {
+    mobileNavOpen.value = false;
+  }
+}
+
+onMounted(() => document.addEventListener("pointerdown", handleOutside));
+onBeforeUnmount(() => document.removeEventListener("pointerdown", handleOutside));
 </script>
 
 <template>
-  <header class="z-30 h-14 shrink-0 border-b border-line-warm bg-card-warm/95 backdrop-blur-md">
-    <div class="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6">
-      <!-- Brand Identity -->
-      <button
-        type="button"
-        class="m3-pressable group flex shrink-0 items-center gap-2.5 rounded-2xl pr-2 text-left"
-        @click="navigateTo(navItems[0])"
-      >
-        <div class="flex h-9 w-9 items-center justify-center rounded-2xl bg-sage-soft text-sage-700 shadow-2xs transition-colors group-hover:bg-sage-600 group-hover:text-white">
-          <Eye class="h-5 w-5" />
-        </div>
-        <div class="hidden lg:block">
-          <span class="block text-sm font-bold tracking-tight text-ink-main">视健康</span>
-          <span class="block text-[11px] leading-tight text-ink-muted">{{ currentSubtitle }}</span>
-        </div>
-      </button>
-
-      <!-- Sliding Pill Workspace Switcher -->
-      <nav
-        aria-label="多端工作台切换"
-        class="relative grid shrink-0 grid-cols-5 rounded-full border border-line-warm bg-oat-low p-1"
-      >
-        <span
-          aria-hidden="true"
-          class="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/5)] rounded-full bg-sage-600 shadow-xs transition-transform duration-300 ease-[cubic-bezier(0.2,0,0,1)]"
-          :style="{ transform: `translateX(${activeIndex * 100}%)` }"
-        />
+  <header class="no-print z-30 h-16 shrink-0 border-b border-line-warm bg-card-warm">
+    <div class="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-4 px-5 sm:px-8">
+      <!-- Left: Clean Wordmark + Spacious Primary Tabs -->
+      <div class="flex h-full items-center gap-6 sm:gap-10">
         <button
-          v-for="(item, idx) in navItems"
-          :key="item.name"
           type="button"
-          class="relative z-10 inline-flex min-h-8 items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-semibold transition-colors duration-200 sm:px-3.5"
-          :class="activeIndex === idx ? 'text-white' : 'text-ink-muted hover:text-ink-main'"
-          @click="navigateTo(item)"
+          class="text-title font-semibold tracking-tight text-ink-main transition-opacity hover:opacity-75"
+          @click="navigateTo(navItems[0])"
         >
-          <component :is="item.icon" class="h-3.5 w-3.5 shrink-0" />
-          <span class="hidden sm:inline">{{ item.label }}</span>
+          视健康
         </button>
-      </nav>
 
-      <!-- Context-aware Actions + System Status -->
+        <!-- Desktop / Tablet Primary Navigation -->
+        <nav aria-label="主导航" class="hidden h-full items-stretch gap-1 sm:flex md:gap-2">
+          <button
+            v-for="item in navItems"
+            :key="item.name"
+            type="button"
+            :aria-current="currentItem.name === item.name ? 'page' : undefined"
+            class="relative inline-flex h-full items-center px-3 text-body whitespace-nowrap transition-colors md:px-4"
+            :class="
+              currentItem.name === item.name
+                ? 'font-semibold text-sage-800 after:absolute after:right-3 after:bottom-0 after:left-3 after:h-[3px] after:rounded-t-full after:bg-sage-700 md:after:right-4 md:after:left-4'
+                : 'font-medium text-ink-muted hover:text-ink-main'
+            "
+            @click="navigateTo(item)"
+          >
+            {{ item.label }}
+          </button>
+        </nav>
+
+        <!-- Mobile Compact Route Selector (<640px) -->
+        <div ref="mobileNavRef" class="relative sm:hidden">
+          <button
+            type="button"
+            class="inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 py-1 text-body-sm font-medium text-ink-main hover:bg-oat-low"
+            :aria-expanded="mobileNavOpen"
+            aria-label="切换页面"
+            @click="mobileNavOpen = !mobileNavOpen"
+          >
+            <span>{{ currentItem.label }}</span>
+            <ChevronDown
+              class="h-4 w-4 text-ink-muted transition-transform duration-200"
+              :class="mobileNavOpen ? 'rotate-180' : ''"
+            />
+          </button>
+
+          <Transition name="menu-pop">
+            <nav
+              v-if="mobileNavOpen"
+              aria-label="移动端主导航"
+              class="absolute left-0 z-50 mt-2 w-44 rounded-block border border-line-warm bg-card-warm p-1.5 shadow-elevated"
+            >
+              <button
+                v-for="item in navItems"
+                :key="item.name"
+                type="button"
+                :aria-current="currentItem.name === item.name ? 'page' : undefined"
+                class="flex w-full items-center justify-between rounded-chip px-3 py-2.5 text-body-sm transition-colors"
+                :class="
+                  currentItem.name === item.name
+                    ? 'bg-sage-tint font-semibold text-sage-800'
+                    : 'font-medium text-ink-main hover:bg-oat-low'
+                "
+                @click="navigateTo(item)"
+              >
+                <span>{{ item.label }}</span>
+                <Check v-if="currentItem.name === item.name" class="h-4 w-4 text-sage-700" />
+              </button>
+            </nav>
+          </Transition>
+        </div>
+      </div>
+
+      <!-- Right: Only Essential Page-Specific Action (Empty when none needed) -->
       <div class="flex shrink-0 items-center gap-2">
-        <button
+        <AppButton
           v-if="route.name === 'doctor'"
-          type="button"
-          class="m3-pressable inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold transition-all"
-          :class="
-            appState.doctorAssistantOpen
-              ? 'bg-sage-600 text-white shadow-xs'
-              : 'border border-[#cde0d3] bg-sage-tint text-sage-800 hover:bg-sage-soft'
-          "
+          :variant="appState.doctorAssistantOpen ? 'primary' : 'secondary'"
+          size="md"
+          :aria-label="appState.doctorAssistantOpen ? '收起临床会诊助手' : '打开临床会诊助手'"
           @click="appState.doctorAssistantOpen = !appState.doctorAssistantOpen"
         >
           <PanelRightClose v-if="appState.doctorAssistantOpen" class="h-4 w-4" />
           <PanelRightOpen v-else class="h-4 w-4" />
-          <span class="hidden md:inline">AI 临床会诊助手</span>
-        </button>
+          <span class="hidden md:inline">会诊助手</span>
+        </AppButton>
 
-        <button
+        <AppButton
           v-else-if="route.name === 'imaging'"
-          type="button"
-          class="m3-pressable hidden min-h-9 items-center gap-1.5 rounded-full bg-sage-soft px-3.5 text-xs font-bold text-sage-800 hover:bg-sage-600 hover:text-white md:inline-flex"
+          variant="ghost"
+          size="md"
+          class="hidden sm:inline-flex"
           @click="goDoctorWithPatient"
         >
-          <Stethoscope class="h-3.5 w-3.5" />
-          <span>去医生端阅片</span>
-          <ArrowRight class="h-3.5 w-3.5" />
-        </button>
+          <span>去医生工作站</span>
+          <ArrowRight class="h-4 w-4" />
+        </AppButton>
 
-        <button
+        <AppButton
           v-else-if="route.name === 'patient' && appState.patientPhone"
-          type="button"
-          class="m3-pressable hidden min-h-9 items-center gap-1 rounded-full border border-line-warm bg-white px-3 text-xs font-semibold text-ink-muted hover:bg-oat-low md:inline-flex"
+          variant="ghost"
+          size="md"
           @click="logoutPatient"
         >
-          <LogOut class="h-3.5 w-3.5" />
-          <span>切换档案</span>
-        </button>
-
-        <SystemStatusPopover />
+          <LogOut class="h-4 w-4" />
+          <span class="hidden sm:inline">切换档案</span>
+        </AppButton>
       </div>
     </div>
   </header>

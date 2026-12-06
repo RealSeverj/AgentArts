@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from "vue";
 import { Columns2, Image as ImageIcon, Layers, SlidersHorizontal, ZoomIn } from "lucide-vue-next";
+import { LESION_SWATCH_CLASS } from "../utils/levelTone";
 
 const props = defineProps({
   originalUrl: {
@@ -31,11 +32,20 @@ const props = defineProps({
     type: String,
     default: "curtain", // curtain | split | original | overlay
   },
+  size: {
+    type: String,
+    default: "lg", // lg | md
+  },
+  compactRadius: {
+    type: Boolean,
+    default: false,
+  },
 });
 
 const mode = ref(props.hasOverlay ? props.defaultMode : "original");
 const splitPercent = ref(50);
 const zoomScale = ref(1);
+const zoomOrigin = ref("50% 50%");
 const stageRef = ref(null);
 const dragging = ref(false);
 
@@ -48,6 +58,7 @@ watch(
       mode.value = props.defaultMode || "curtain";
     }
     zoomScale.value = 1;
+    zoomOrigin.value = "50% 50%";
     splitPercent.value = 50;
   }
 );
@@ -63,6 +74,28 @@ const availableModes = computed(() => {
     { id: "overlay", label: "病灶热区", icon: Layers },
   ];
 });
+
+const stageMaxHeightClass = computed(() =>
+  props.size === "md" ? "max-h-[400px]" : "max-h-[min(62vh,600px)]"
+);
+
+const splitMaxHeightClass = computed(() =>
+  props.size === "md" ? "max-h-[340px]" : "max-h-[min(52vh,500px)]"
+);
+
+const zoomStyle = computed(() => ({
+  transform: `scale(${zoomScale.value})`,
+  transformOrigin: zoomScale.value > 1 ? zoomOrigin.value : "50% 50%",
+}));
+
+function updateZoomOriginFromEvent(event) {
+  if (zoomScale.value <= 1) return;
+  const rect = event.currentTarget?.getBoundingClientRect?.();
+  if (!rect?.width || !rect?.height) return;
+  const x = Math.min(100, Math.max(0, ((event.clientX - rect.left) / rect.width) * 100));
+  const y = Math.min(100, Math.max(0, ((event.clientY - rect.top) / rect.height) * 100));
+  zoomOrigin.value = `${x.toFixed(1)}% ${y.toFixed(1)}%`;
+}
 
 function updateSplitFromClientX(clientX) {
   const el = stageRef.value;
@@ -80,8 +113,11 @@ function onPointerDown(event) {
 }
 
 function onPointerMove(event) {
-  if (!dragging.value) return;
-  updateSplitFromClientX(event.clientX);
+  if (dragging.value) {
+    updateSplitFromClientX(event.clientX);
+    return;
+  }
+  updateZoomOriginFromEvent(event);
 }
 
 function onPointerUp(event) {
@@ -102,22 +138,32 @@ function onSliderKeydown(event) {
 
 function cycleZoom() {
   zoomScale.value = zoomScale.value === 1 ? 1.5 : zoomScale.value === 1.5 ? 2 : 1;
+  if (zoomScale.value === 1) {
+    zoomOrigin.value = "50% 50%";
+  }
+}
+
+function swatchClass(code) {
+  return LESION_SWATCH_CLASS[code] || "bg-apricot-500";
 }
 </script>
 
 <template>
-  <section class="overflow-hidden rounded-[28px] border border-line-warm bg-[#181715] text-white shadow-sm">
+  <section
+    class="overflow-hidden bg-night-stage text-white ring-1 ring-black/10 shadow-soft"
+    :class="compactRadius ? 'rounded-card-compact' : 'rounded-card'"
+  >
     <!-- Toolbar -->
     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-5 py-3">
-      <div class="flex items-center gap-2 text-xs font-semibold text-stone-200">
+      <div class="flex flex-wrap items-center gap-2 text-label font-semibold text-stone-200">
         <span>{{ title }}</span>
-        <span v-if="subtitle" class="tabular-nums text-stone-400">· {{ subtitle }}</span>
+        <span v-if="subtitle" class="tabular-nums text-caption font-normal text-stone-400">· {{ subtitle }}</span>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          class="m3-pressable inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-medium text-stone-200 transition-colors hover:bg-white/20"
+          class="m3-pressable inline-flex min-h-8 items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-caption font-medium text-stone-200 transition-colors hover:bg-white/20"
           :title="`切换放大倍率（当前 ${zoomScale}x）`"
           @click="cycleZoom"
         >
@@ -125,18 +171,18 @@ function cycleZoom() {
           <span class="tabular-nums">{{ zoomScale }}x</span>
         </button>
 
-        <div class="inline-flex rounded-full bg-white/10 p-0.5 text-xs">
+        <div class="inline-flex flex-wrap rounded-full bg-white/10 p-0.5 text-caption">
           <button
             v-for="m in availableModes"
             :key="m.id"
             type="button"
-            class="m3-pressable inline-flex items-center gap-1 rounded-full px-3 py-1 transition-all"
+            class="m3-pressable inline-flex min-h-7 items-center gap-1 rounded-full px-3 py-1 transition-all"
             :class="
               mode === m.id
                 ? m.id === 'overlay'
-                  ? 'bg-apricot-500 text-white font-semibold'
-                  : 'bg-sage-600 text-white font-semibold'
-                : 'text-stone-300 hover:text-white'
+                  ? 'bg-apricot-600 font-semibold text-white'
+                  : 'bg-sage-600 font-semibold text-white'
+                : 'text-stone-300 hover:bg-white/10 hover:text-white'
             "
             @click="mode = m.id"
           >
@@ -153,7 +199,8 @@ function cycleZoom() {
       <div v-if="mode === 'curtain' && hasOverlay && overlayUrl" class="flex flex-col items-center">
         <div
           ref="stageRef"
-          class="relative mx-auto inline-block max-h-[380px] select-none overflow-hidden rounded-2xl bg-black touch-none"
+          class="relative mx-auto inline-block select-none overflow-hidden rounded-block bg-black touch-none"
+          :class="stageMaxHeightClass"
           @pointerdown="onPointerDown"
           @pointermove="onPointerMove"
           @pointerup="onPointerUp"
@@ -164,8 +211,9 @@ function cycleZoom() {
             :src="overlayUrl"
             alt="四类病灶候选热区叠加图"
             draggable="false"
-            class="block max-h-[380px] w-auto object-contain transition-transform duration-200 ease-out"
-            :style="{ transform: `scale(${zoomScale})` }"
+            class="block w-auto object-contain transition-transform duration-150 ease-out"
+            :class="stageMaxHeightClass"
+            :style="zoomStyle"
           />
 
           <!-- Top layer: Clipped Original -->
@@ -173,18 +221,24 @@ function cycleZoom() {
             :src="originalUrl"
             alt="眼底原图"
             draggable="false"
-            class="pointer-events-none absolute inset-0 h-full w-full object-contain transition-transform duration-200 ease-out"
+            class="pointer-events-none absolute inset-0 h-full w-full object-contain transition-transform duration-150 ease-out"
             :style="{
               clipPath: `inset(0 ${100 - splitPercent}% 0 0)`,
-              transform: `scale(${zoomScale})`,
+              ...zoomStyle,
             }"
           />
 
-          <!-- Subtle Corner Tags -->
-          <span class="pointer-events-none absolute top-3 left-3 rounded-full bg-black/60 px-2.5 py-0.5 text-[11px] font-medium text-stone-100 backdrop-blur-xs">
+          <!-- Subtle Corner Tags (auto fade when curtain approaches edges) -->
+          <span
+            class="pointer-events-none absolute top-3 left-3 rounded-full bg-black/65 px-2.5 py-0.5 text-caption font-medium text-stone-100 backdrop-blur-xs transition-opacity duration-200"
+            :class="splitPercent < 18 ? 'opacity-20' : 'opacity-100'"
+          >
             原图
           </span>
-          <span class="pointer-events-none absolute top-3 right-3 rounded-full bg-apricot-700/80 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs">
+          <span
+            class="pointer-events-none absolute top-3 right-3 rounded-full bg-apricot-700/85 px-2.5 py-0.5 text-caption font-medium text-white backdrop-blur-xs transition-opacity duration-200"
+            :class="splitPercent > 82 ? 'opacity-20' : 'opacity-100'"
+          >
             病灶热区
           </span>
 
@@ -196,7 +250,7 @@ function cycleZoom() {
             aria-valuemin="4"
             aria-valuemax="96"
             :aria-valuenow="Math.round(splitPercent)"
-            class="absolute inset-y-0 z-10 w-0.5 -translate-x-1/2 cursor-ew-resize bg-white/90 shadow-[0_0_12px_rgba(0,0,0,0.65)]"
+            class="absolute inset-y-0 z-10 w-0.5 -translate-x-1/2 cursor-ew-resize bg-white/90 shadow-lg"
             :style="{ left: `${splitPercent}%` }"
             @keydown="onSliderKeydown"
           >
@@ -205,9 +259,6 @@ function cycleZoom() {
             </div>
           </div>
         </div>
-        <p class="mt-2.5 text-[11px] text-stone-400">
-          左右拖动对比滑块（或使用方向键）直比同一血管位置的病灶候选热区
-        </p>
       </div>
 
       <!-- Mode 2: Side-by-Side Split -->
@@ -215,48 +266,66 @@ function cycleZoom() {
         v-else-if="mode === 'split' && hasOverlay && overlayUrl"
         class="grid grid-cols-1 gap-4 md:grid-cols-2"
       >
-        <figure class="overflow-hidden rounded-2xl bg-black/50 p-2 text-center">
+        <figure
+          class="overflow-hidden rounded-block bg-black/50 p-2 text-center"
+          @pointermove="updateZoomOriginFromEvent"
+        >
           <img
             :src="originalUrl"
             alt="眼底原图"
-            class="mx-auto max-h-[340px] rounded-xl object-contain transition-transform duration-200"
-            :style="{ transform: `scale(${zoomScale})` }"
+            class="mx-auto rounded-chip object-contain transition-transform duration-150 ease-out"
+            :class="splitMaxHeightClass"
+            :style="zoomStyle"
           />
-          <figcaption class="mt-2 text-[11px] text-stone-400">眼底原图</figcaption>
+          <figcaption class="mt-2 text-caption text-stone-400">眼底原图</figcaption>
         </figure>
-        <figure class="overflow-hidden rounded-2xl bg-black/50 p-2 text-center">
+        <figure
+          class="overflow-hidden rounded-block bg-black/50 p-2 text-center"
+          @pointermove="updateZoomOriginFromEvent"
+        >
           <img
             :src="overlayUrl"
             alt="四类病灶候选热区叠加图"
-            class="mx-auto max-h-[340px] rounded-xl object-contain transition-transform duration-200"
-            :style="{ transform: `scale(${zoomScale})` }"
+            class="mx-auto rounded-chip object-contain transition-transform duration-150 ease-out"
+            :class="splitMaxHeightClass"
+            :style="zoomStyle"
           />
-          <figcaption class="mt-2 text-[11px] text-stone-400">四类病灶候选热区叠加图</figcaption>
+          <figcaption class="mt-2 text-caption text-stone-400">四类病灶候选热区叠加图</figcaption>
         </figure>
       </div>
 
       <!-- Mode 3 / 4: Single View -->
-      <div v-else class="overflow-hidden rounded-2xl bg-black/40 p-2 text-center">
+      <div
+        v-else
+        class="overflow-hidden rounded-block bg-black/40 p-2 text-center"
+        @pointermove="updateZoomOriginFromEvent"
+      >
         <img
           :src="mode === 'overlay' && hasOverlay && overlayUrl ? overlayUrl : originalUrl"
           :alt="mode === 'overlay' ? '病灶候选热区图' : '眼底检查原图'"
-          class="mx-auto max-h-[360px] rounded-xl object-contain transition-transform duration-200"
-          :style="{ transform: `scale(${zoomScale})` }"
+          class="mx-auto rounded-chip object-contain transition-transform duration-150 ease-out"
+          :class="stageMaxHeightClass"
+          :style="zoomStyle"
         />
       </div>
 
       <!-- Lesion Legend -->
       <div
         v-if="legend?.length"
-        class="mt-4 flex flex-wrap items-center justify-center gap-2 border-t border-white/10 pt-3"
+        class="mt-3.5 flex flex-wrap items-center justify-center gap-2 border-t border-white/10 pt-3"
       >
-        <span class="text-[11px] text-stone-400">检出病灶候选：</span>
         <span
           v-for="lg in legend"
           :key="lg.code || lg.name"
-          class="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-stone-200"
+          class="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-0.5 text-caption font-medium text-stone-200"
         >
-          {{ lg.name }}
+          <span
+            class="h-2 w-2 shrink-0 rounded-full ring-1 ring-white/30"
+            :class="lg.color ? '' : swatchClass(lg.code)"
+            :style="lg.color ? { backgroundColor: lg.color } : undefined"
+            aria-hidden="true"
+          />
+          <span>{{ lg.name }}</span>
         </span>
       </div>
     </div>
