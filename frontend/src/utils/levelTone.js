@@ -112,13 +112,13 @@ export const DR_STAGES = [
     grade: 0,
     shortLabel: "无",
     passiveClass: "bg-sage-tint/70 text-sage-800 border-sage-200/70",
-    activeClass: "bg-sage-600 text-white border-sage-700 ring-2 ring-sage-600/30",
+    activeClass: "bg-sage-600 text-accent-ink border-sage-700 ring-2 ring-sage-600/30",
   },
   {
     grade: 1,
     shortLabel: "轻度",
     passiveClass: "bg-sage-tint/70 text-sage-800 border-sage-200/70",
-    activeClass: "bg-sage-600 text-white border-sage-700 ring-2 ring-sage-600/30",
+    activeClass: "bg-sage-600 text-accent-ink border-sage-700 ring-2 ring-sage-600/30",
   },
   {
     grade: 2,

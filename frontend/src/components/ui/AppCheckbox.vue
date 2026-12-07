@@ -46,7 +46,7 @@ function toggle() {
       class="flex h-5 w-5 items-center justify-center rounded-chip border transition-all duration-150 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-sage-700"
       :class="
         modelValue
-          ? 'border-sage-600 bg-sage-600 text-white shadow-xs'
+          ? 'border-sage-600 bg-sage-600 text-accent-ink'
           : 'border-line-strong bg-surface-pure hover:border-sage-600'
       "
       aria-hidden="true"

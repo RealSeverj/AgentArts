@@ -2,11 +2,11 @@
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import {
-  HeartHandshake,
   Stethoscope,
   Camera,
   BookOpen,
   ArrowRight,
+  Eye,
 } from "lucide-vue-next";
 import { getPatientOverview, listPatients } from "../api/portal";
 import { appState, setPatientPhone } from "../composables/useAppState";
@@ -17,6 +17,34 @@ const phone = ref(appState.patientPhone || "");
 const errorMsg = ref("");
 const checking = ref(false);
 const demoPatients = ref([]);
+
+const portalEntries = [
+  {
+    path: "/doctor",
+    icon: Stethoscope,
+    title: "眼科医生工作站",
+    desc: "双图幕帘对照阅片、糖网自动分期与 L0–L4 转诊复核，支持暗色阅片环境与临床会诊追问。",
+  },
+  {
+    path: "/imaging",
+    icon: Camera,
+    title: "医院眼科拍片室",
+    desc: "受检者档案建档、左右眼双目眼底照相采集与院内 PACS 待分析队列同步。",
+  },
+  {
+    path: "/knowledge",
+    icon: BookOpen,
+    title: "眼科知识库",
+    desc: "临床诊疗指南、患者护眼科普双视角检索，以及面向专科条目的智能策展维护。",
+  },
+];
+
+const previewStages = [
+  { level: "L4", label: "急诊评估", desc: "疑似急性渗出或增殖风险", tone: "bg-rose-soft text-rose-700" },
+  { level: "L3", label: "限期复核", desc: "中重度病灶建议专科面诊", tone: "bg-apricot-tint text-apricot-700" },
+  { level: "L2", label: "重点关注", desc: "微血管瘤或轻度黄斑提示", tone: "bg-ochre-tint text-ochre-700" },
+  { level: "L1", label: "常规随访", desc: "眼底状态平稳，按期复查", tone: "bg-sage-soft text-sage-800" },
+];
 
 async function enterPatientSpace(targetPhone = phone.value) {
   const clean = (targetPhone || "").trim();
@@ -52,106 +80,60 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="stable-scroll relative h-full overflow-y-auto overflow-x-hidden bg-cream-canvas">
-    <div
-      class="pointer-events-none absolute -top-24 -left-24 size-[min(420px,80vw)] rounded-full bg-sage-soft/45 blur-3xl"
-      aria-hidden="true"
-    />
-    <div
-      class="pointer-events-none absolute -right-24 bottom-0 size-[min(420px,80vw)] rounded-full bg-apricot-soft/40 blur-3xl"
-      aria-hidden="true"
-    />
-
-    <div class="relative z-10 mx-auto flex min-h-full w-full max-w-6xl flex-col justify-center px-5 py-10 sm:px-8">
-      <!-- Clean Hero -->
-      <div class="mb-9 grid grid-cols-1 items-center gap-6 lg:grid-cols-12">
-        <div class="lg:col-span-8">
-          <h1 class="text-display font-bold tracking-tight text-ink-main">
-            清晰的眼底洞察，安心的日常陪伴
+  <div class="stable-scroll h-full overflow-y-auto overflow-x-hidden bg-surface-pure">
+    <div class="mx-auto flex min-h-full w-full max-w-[1080px] flex-col justify-between px-6 py-12 sm:px-10 sm:py-16">
+      <!-- Top Hero + Patient Access & Clinical Preview -->
+      <div class="grid grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-14">
+        <!-- Left: Editorial Hero + Direct Patient Lookup -->
+        <section aria-label="患者与家属入口" class="lg:col-span-7">
+          <h1 class="text-display font-bold text-ink-main">
+            清晰的眼底洞察，<br />安心的日常陪伴。
           </h1>
-          <p class="mt-3 max-w-xl text-body text-ink-muted">
-            覆盖院内双目采集、辅助分期阅片与个人长期随访。
+          <p class="mt-4 max-w-lg text-body text-ink-muted">
+            覆盖院内双目眼底采集、辅助分期阅片与个人长期随访。输入医院建档手机号即可查看双眼报告、影像对比或向眼健康管家提问。
           </p>
-        </div>
 
-        <!-- Pure Symmetrical Optical Iris Diagram (No stray arcs) -->
-        <div class="hidden justify-end lg:col-span-4 lg:flex" aria-hidden="true">
-          <div class="relative flex h-40 w-40 items-center justify-center">
-            <svg viewBox="0 0 180 180" class="h-full w-full" fill="none">
-              <circle cx="90" cy="90" r="80" class="stroke-sage-200" stroke-width="1.25" stroke-dasharray="3 6" />
-              <circle cx="90" cy="90" r="62" class="fill-card-warm stroke-sage-300" stroke-width="1.25" />
-              <circle cx="90" cy="90" r="42" class="fill-sage-tint/85 stroke-sage-500/40" stroke-width="1.25" />
-              <circle cx="90" cy="90" r="23" class="fill-apricot-tint stroke-apricot-500/45" stroke-width="1.25" />
-              <circle cx="90" cy="90" r="8.5" class="fill-sage-700" />
-              <circle cx="99" cy="81" r="3" class="fill-apricot-500/80" />
-              <path
-                d="M90 20V26M90 154V160M20 90H26M154 90H160"
-                class="stroke-sage-400/70"
-                stroke-width="1.5"
-                stroke-linecap="round"
+          <form class="mt-8 max-w-lg space-y-2.5" @submit.prevent="enterPatientSpace()">
+            <label for="landingPhone" class="sr-only">输入医院建档手机号</label>
+            <div class="flex flex-col gap-2.5 sm:flex-row">
+              <input
+                id="landingPhone"
+                v-model="phone"
+                type="tel"
+                autocomplete="tel"
+                placeholder="输入 11 位建档手机号"
+                class="m3-field tabular-nums sm:flex-1"
+                :class="errorMsg ? 'm3-field-error' : ''"
+                @input="errorMsg = ''"
               />
-            </svg>
-          </div>
-        </div>
-      </div>
-
-      <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <!-- Patient / Caregiver Primary Card -->
-        <section
-          aria-label="患者与家属入口"
-          class="m3-surface flex flex-col justify-between rounded-card p-7 sm:p-8 lg:col-span-7"
-        >
-          <div>
-            <div class="inline-flex h-12 w-12 items-center justify-center rounded-block bg-apricot-soft text-apricot-700">
-              <HeartHandshake class="h-6 w-6" />
+              <AppButton
+                type="submit"
+                variant="primary"
+                size="lg"
+                :disabled="checking"
+              >
+                <span>{{ checking ? "核验中..." : "进入个人空间" }}</span>
+                <ArrowRight class="h-4 w-4" />
+              </AppButton>
             </div>
 
-            <h2 class="mt-5 text-title font-semibold text-ink-main">我是患者 / 家属</h2>
-            <p class="mt-1.5 text-body-sm text-ink-muted">
-              查看眼底解读、复查时间与影像对比，或向眼健康管家提问。
+            <p v-if="errorMsg" role="alert" class="text-label font-medium text-rose-700">
+              {{ errorMsg }}
             </p>
+          </form>
 
-            <form class="mt-6 space-y-2.5" @submit.prevent="enterPatientSpace()">
-              <label for="landingPhone" class="sr-only">输入医院建档手机号</label>
-              <div class="flex flex-col gap-3 sm:flex-row">
-                <input
-                  id="landingPhone"
-                  v-model="phone"
-                  type="tel"
-                  autocomplete="tel"
-                  placeholder="输入 11 位建档手机号"
-                  class="m3-field sm:flex-1"
-                  :class="errorMsg ? 'm3-field-error' : ''"
-                  @input="errorMsg = ''"
-                />
-                <AppButton
-                  type="submit"
-                  variant="primary"
-                  size="lg"
-                  :disabled="checking"
-                >
-                  <span>{{ checking ? "核验中..." : "进入个人空间" }}</span>
-                  <ArrowRight class="h-4 w-4" />
-                </AppButton>
-              </div>
-
-              <p v-if="errorMsg" role="alert" class="text-label font-medium text-rose-700">
-                {{ errorMsg }}
-              </p>
-            </form>
-          </div>
-
-          <div v-if="demoPatients.length" class="mt-7 flex flex-wrap items-center gap-2 border-t border-line-subtle pt-4">
-            <span class="mr-1 text-label text-ink-subtle">示例档案</span>
+          <!-- Sample patient quick-pick (clean borderless chips) -->
+          <div v-if="demoPatients.length" class="mt-6 flex flex-wrap items-center gap-2">
+            <span class="mr-1 text-caption text-ink-subtle">示例档案</span>
             <button
               v-for="p in demoPatients"
               :key="p.phone"
               type="button"
-              class="m3-pressable tabular-nums inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line-warm bg-oat-low px-3.5 py-1 text-label font-medium text-ink-main transition-colors hover:border-sage-600 hover:bg-sage-tint hover:text-sage-800"
+              class="m3-pressable tabular-nums inline-flex h-8 items-center gap-1.5 rounded-chip bg-oat-low px-2.5 text-caption font-medium text-ink-main transition-colors hover:bg-oat-surface"
               @click="enterPatientSpace(p.phone)"
             >
               <span>{{ p.name }}</span>
-              <span class="text-caption text-ink-subtle">{{ p.phone.slice(-4) }}</span>
+              <span class="text-ink-subtle">{{ p.phone.slice(-4) }}</span>
               <span
                 v-if="p.pending_count > 0"
                 class="h-1.5 w-1.5 rounded-full bg-apricot-500"
@@ -161,70 +143,99 @@ onMounted(async () => {
           </div>
         </section>
 
-        <!-- Clinician & Imaging Room Cards -->
-        <div class="flex flex-col gap-5 lg:col-span-5">
-          <button
-            type="button"
-            class="m3-surface m3-pressable m3-card-interactive group relative flex flex-1 flex-col justify-between overflow-hidden rounded-card p-6 text-left hover:border-sage-500/50"
-            @click="router.push('/doctor')"
-          >
-            <div class="flex items-start justify-between gap-3">
-              <div class="inline-flex h-11 w-11 items-center justify-center rounded-block bg-sage-soft text-sage-700">
-                <Stethoscope class="h-5 w-5" />
+        <!-- Right: Hero Focal Specimen (subtle accent glow + two-layer depth ONLY here) -->
+        <div class="lg:col-span-5">
+          <div class="hero-stage">
+            <div class="hero-specimen" aria-label="临床分期体系一览">
+              <div class="flex items-center justify-between border-b border-line-subtle px-5 py-3.5">
+                <div class="flex items-center gap-2 text-label font-semibold text-ink-main">
+                  <Eye class="h-4 w-4 text-sage-600" />
+                  <span>双眼随访分期</span>
+                </div>
+                <span class="tabular-nums text-caption text-ink-subtle">L1 – L4</span>
               </div>
-              <ArrowRight class="mt-1 h-5 w-5 text-ink-subtle transition-transform duration-200 group-hover:translate-x-1 group-hover:text-sage-700" />
-            </div>
-            <div class="mt-6">
-              <h2 class="text-title-sm font-semibold text-ink-main">眼科医生工作站</h2>
-              <p class="mt-1.5 text-body-sm leading-relaxed text-ink-muted">
-                双图幕帘对照阅片、糖网分期与 L0–L4 转诊复核。
-              </p>
-            </div>
-          </button>
 
-          <button
-            type="button"
-            class="m3-surface m3-pressable m3-card-interactive group relative flex flex-1 flex-col justify-between overflow-hidden rounded-card p-6 text-left hover:border-apricot-500/50"
-            @click="router.push('/imaging')"
-          >
-            <div class="flex items-start justify-between gap-3">
-              <div class="inline-flex h-11 w-11 items-center justify-center rounded-block bg-oat-surface text-apricot-700">
-                <Camera class="h-5 w-5" />
+              <ul class="divide-y divide-line-subtle px-5 py-1">
+                <li
+                  v-for="row in previewStages"
+                  :key="row.level"
+                  class="flex items-center justify-between gap-3 py-3"
+                >
+                  <div class="flex min-w-0 items-center gap-2.5">
+                    <span
+                      class="inline-flex h-6 w-8 shrink-0 items-center justify-center rounded-chip text-caption font-semibold tabular-nums"
+                      :class="row.tone"
+                    >
+                      {{ row.level }}
+                    </span>
+                    <span class="text-label font-medium text-ink-main">{{ row.label }}</span>
+                  </div>
+                  <span class="truncate text-caption text-ink-subtle">{{ row.desc }}</span>
+                </li>
+              </ul>
+
+              <div class="flex items-center justify-between border-t border-line-subtle bg-cream-canvas px-5 py-3 text-caption text-ink-subtle">
+                <span>支持左右眼独立阅片与病灶叠加</span>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 font-medium text-ink-main transition-opacity hover:opacity-75"
+                  @click="router.push('/doctor')"
+                >
+                  <span>进入阅片</span>
+                  <ArrowRight class="h-3.5 w-3.5" />
+                </button>
               </div>
-              <ArrowRight class="mt-1 h-5 w-5 text-ink-subtle transition-transform duration-200 group-hover:translate-x-1 group-hover:text-apricot-700" />
             </div>
-            <div class="mt-6">
-              <h2 class="text-title-sm font-semibold text-ink-main">医院眼科拍片室</h2>
-              <p class="mt-1.5 text-body-sm leading-relaxed text-ink-muted">
-                受检者建档、左右眼双目采集与院内 PACS 同步。
-              </p>
-            </div>
-          </button>
+          </div>
         </div>
       </div>
 
-      <button
-        type="button"
-        class="m3-surface m3-pressable m3-card-interactive group mt-5 flex w-full items-center justify-between gap-4 rounded-card bg-card-warm px-6 py-5 text-left hover:border-sage-500/50"
-        @click="router.push('/knowledge')"
-      >
-        <div class="flex min-w-0 items-center gap-4">
-          <div class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-block bg-sage-soft text-sage-700">
-            <BookOpen class="h-5 w-5" />
-          </div>
-          <div class="min-w-0">
-            <h2 class="text-title-sm font-semibold text-ink-main">眼科知识库</h2>
-            <p class="mt-0.5 truncate text-body-sm text-ink-muted">
-              临床诊疗指南、患者护眼科普与文献检索。
+      <!-- Borderless 3-column Role Navigation (replaces 4 heavy bordered cards + icon squares) -->
+      <section aria-label="临床与知识库入口" class="mt-14 border-t border-line-subtle pt-10">
+        <div class="grid grid-cols-1 gap-8 md:grid-cols-3 md:gap-10">
+          <button
+            v-for="entry in portalEntries"
+            :key="entry.path"
+            type="button"
+            class="group -mx-3 flex flex-col items-start rounded-block p-3 text-left transition-colors hover:bg-oat-low"
+            @click="router.push(entry.path)"
+          >
+            <div class="flex w-full items-center justify-between">
+              <div class="flex items-center gap-2 text-body font-semibold text-ink-main">
+                <component :is="entry.icon" class="h-4 w-4 text-ink-muted transition-colors group-hover:text-sage-600" />
+                <span>{{ entry.title }}</span>
+              </div>
+              <ArrowRight class="h-4 w-4 text-ink-subtle transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-ink-main" />
+            </div>
+            <p class="mt-2.5 text-body-sm leading-relaxed text-ink-muted">
+              {{ entry.desc }}
             </p>
-          </div>
+          </button>
         </div>
-        <ArrowRight class="h-5 w-5 shrink-0 text-ink-subtle transition-transform duration-200 group-hover:translate-x-1 group-hover:text-sage-700" />
-      </button>
+      </section>
 
-      <footer class="mx-auto mt-8 max-w-2xl text-center text-caption text-ink-subtle">
+      <footer class="mt-12 border-t border-line-subtle pt-5 text-caption text-ink-subtle">
         本系统提供眼底辅助筛查与随访参考，最终诊断与治疗方案请遵从执业眼科医生意见。
       </footer>
     </div>
   </div>
 </template>
+
+<style scoped>
+.hero-stage {
+  padding: 24px;
+  margin: -24px;
+  background: radial-gradient(
+    64% 58% at 50% 45%,
+    color-mix(in oklab, var(--accent) 11%, transparent),
+    transparent 74%
+  );
+}
+
+.hero-specimen {
+  border-radius: var(--radius-card);
+  background-color: var(--surface-elevated);
+  box-shadow: var(--shadow-showcase);
+  overflow: hidden;
+}
+</style>

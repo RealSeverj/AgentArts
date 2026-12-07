@@ -8,7 +8,7 @@ onMounted(initAppConfig);
 </script>
 
 <template>
-  <div class="flex h-screen w-screen flex-col overflow-hidden bg-cream-canvas">
+  <div class="flex h-screen w-screen flex-col overflow-hidden bg-surface-pure text-ink-main">
     <AppTopBar />
 
     <div class="relative min-h-0 flex-1 overflow-hidden">

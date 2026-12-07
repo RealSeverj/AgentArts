@@ -32,7 +32,6 @@ import OpticalLoader from "../components/ui/OpticalLoader.vue";
 import ThinkingCapsule from "../components/ui/ThinkingCapsule.vue";
 import ChatComposer from "../components/ui/ChatComposer.vue";
 import RichMediaCards from "../components/ui/RichMediaCards.vue";
-import SegmentedControl from "../components/ui/SegmentedControl.vue";
 import AppButton from "../components/ui/AppButton.vue";
 import EmptyState from "../components/ui/EmptyState.vue";
 
@@ -347,7 +346,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="relative flex h-full flex-col overflow-hidden bg-cream-canvas">
+  <div class="relative flex h-full flex-col overflow-hidden bg-surface-pure">
     <OpticalLoader
       :visible="initialLoading"
       label="正在调取个人眼健康空间..."
@@ -366,7 +365,7 @@ onMounted(async () => {
               v-for="p in demoList"
               :key="p.phone"
               type="button"
-              class="m3-pressable tabular-nums rounded-full border border-line-warm bg-oat-low px-4 py-2 text-body-sm font-medium text-ink-main hover:border-sage-600 hover:bg-sage-tint"
+              class="m3-pressable tabular-nums rounded-block bg-oat-low px-4 py-2 text-body-sm font-medium text-ink-main hover:bg-oat-surface"
               @click="quickLoginAs(p.phone)"
             >
               {{ p.name }} · {{ p.phone.slice(-4) }}
@@ -383,35 +382,45 @@ onMounted(async () => {
 
     <!-- Authenticated Patient Space -->
     <template v-else-if="!initialLoading && patient">
-      <!-- Clean Secondary Sub-Nav Bar -->
-      <div class="no-print h-12 shrink-0 border-b border-line-subtle bg-oat-low/55">
-        <div class="mx-auto flex h-full max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
-          <div class="flex min-w-0 items-center gap-2.5 text-body-sm">
-            <span class="font-semibold text-ink-main">{{ patient.name }}</span>
-            <span class="tabular-nums text-label text-ink-muted">{{ patient.gender }} · {{ patient.age }}岁</span>
+      <!-- Clean Secondary Sub-Nav Bar with Plain-Text Underline Tabs -->
+      <div class="no-print h-12 shrink-0 border-b border-line-subtle bg-surface-pure">
+        <div class="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-4 px-5 sm:px-8">
+          <div class="flex h-full min-w-0 items-center gap-6 sm:gap-8">
+            <div class="flex min-w-0 items-center gap-2 text-body-sm">
+              <span class="font-semibold text-ink-main">{{ patient.name }}</span>
+              <span class="tabular-nums text-label text-ink-subtle">{{ patient.gender }} · {{ patient.age }}岁</span>
+            </div>
+
+            <nav role="tablist" aria-label="患者空间视图切换" class="hidden h-full items-stretch gap-5 md:flex">
+              <button
+                v-for="tab in tabs"
+                :key="tab.id"
+                type="button"
+                role="tab"
+                :aria-selected="activeTab === tab.id"
+                class="relative inline-flex h-full items-center text-label whitespace-nowrap transition-colors"
+                :class="
+                  activeTab === tab.id
+                    ? 'font-semibold text-ink-main after:absolute after:right-0 after:bottom-0 after:left-0 after:h-[2px] after:bg-sage-600'
+                    : 'font-medium text-ink-muted hover:text-ink-main'
+                "
+                @click="activeTab = tab.id"
+              >
+                {{ tab.label }}
+              </button>
+            </nav>
           </div>
 
-          <div class="flex items-center gap-2">
-            <SegmentedControl
-              v-model="activeTab"
-              :options="tabs"
-              surface="card"
-              size="sm"
-              aria-label="患者空间视图切换"
-              class="hidden md:grid"
-            />
-
-            <AppButton
-              variant="ghost"
-              size="sm"
-              icon-only
-              title="同步最新记录"
-              aria-label="同步最新记录"
-              @click="loadPatientData()"
-            >
-              <RefreshCw class="h-4 w-4" :class="refreshingOverview ? 'animate-spin' : ''" />
-            </AppButton>
-          </div>
+          <AppButton
+            variant="ghost"
+            size="sm"
+            icon-only
+            title="同步最新记录"
+            aria-label="同步最新记录"
+            @click="loadPatientData()"
+          >
+            <RefreshCw class="h-4 w-4" :class="refreshingOverview ? 'animate-spin' : ''" />
+          </AppButton>
         </div>
       </div>
 
@@ -425,8 +434,8 @@ onMounted(async () => {
             class="stable-scroll h-full overflow-y-auto px-4 py-6 pb-24 sm:px-6 md:pb-10"
           >
             <div class="mx-auto max-w-5xl space-y-6">
-              <!-- Greeting & Summary Card (Visual metrics instead of wordy subtitle) -->
-              <section class="m3-surface rounded-card bg-gradient-to-br from-card-warm via-card-warm to-apricot-tint/60 p-6 sm:p-7">
+              <!-- Greeting & Summary Header (open white layout, zero gradient box) -->
+              <section class="border-b border-line-subtle pb-6">
                 <div class="flex flex-wrap items-center justify-between gap-4">
                   <h1 class="text-title font-bold text-ink-main sm:text-2xl">
                     {{ patient.name || "朋友" }}，{{ greeting }}
@@ -441,7 +450,7 @@ onMounted(async () => {
                   </AppButton>
                 </div>
 
-                <div class="mt-5 grid grid-cols-3 gap-3 border-t border-line-subtle pt-4">
+                <div class="mt-5 grid grid-cols-3 gap-4 pt-2">
                   <div>
                     <div class="text-caption text-ink-subtle">下次复查</div>
                     <div class="mt-0.5 text-body-sm font-semibold text-sage-800 sm:text-body">
@@ -691,41 +700,129 @@ onMounted(async () => {
             </div>
           </div>
 
-          <!-- TAB 2: WARM STREAMING AI COMPANION CHAT -->
+          <!-- TAB 2: DOCUMENT-FLOW COMPANION CHAT + LIVE ARCHIVE CONTEXT SIDEBAR -->
           <div
             v-else-if="activeTab === 'chat'"
             key="chat"
-            class="flex h-full flex-col px-4 py-4 pb-24 sm:px-6 md:pb-5"
+            class="flex h-full overflow-hidden bg-surface-pure pb-16 md:pb-0"
           >
-            <div class="m3-surface mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col overflow-hidden rounded-card">
-              <div ref="chatScrollRef" aria-live="polite" class="stable-scroll flex-1 space-y-5 overflow-y-auto bg-oat-low/50 px-4 py-6 sm:px-7">
-                <div
-                  v-for="msg in messages"
-                  :key="msg.id"
-                  class="msg-animate-in flex flex-col"
-                  :class="msg.who === 'user' ? 'items-end' : 'items-start'"
-                >
-                  <div
-                    v-if="msg.who === 'user'"
-                    class="max-w-[82%] rounded-card rounded-br-chip bg-sage-600 px-4 py-3 text-body leading-relaxed text-white shadow-xs"
-                  >
-                    {{ msg.text }}
-                  </div>
-
-                  <div v-else class="flex w-full max-w-[94%] items-start gap-2.5">
-                    <div
-                      class="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-sage-soft text-sage-700"
-                      aria-hidden="true"
-                    >
-                      <MessageCircleHeart class="h-4 w-4" />
+            <!-- Left Context Sidebar (desktop): see bilateral summary & ask directly without tab-hopping -->
+            <aside
+              aria-label="档案速览与快捷追问"
+              class="stable-scroll hidden w-[268px] shrink-0 flex-col justify-between overflow-y-auto border-r border-line-subtle bg-cream-canvas p-5 lg:flex"
+            >
+              <div class="space-y-6">
+                <div>
+                  <h2 class="text-caption font-semibold text-ink-subtle">当前检查速览</h2>
+                  <dl class="mt-3 space-y-2 text-label">
+                    <div class="flex items-baseline justify-between gap-2">
+                      <dt class="text-ink-subtle">下次复查</dt>
+                      <dd class="font-medium text-ink-main">{{ overviewSummary.followupText }}</dd>
                     </div>
-                    <article
-                      class="min-w-0 flex-1 rounded-card rounded-bl-chip border bg-surface-pure p-5 text-body shadow-2xs"
-                      :class="msg.urgent_detected ? 'border-rose-line' : 'border-line-subtle'"
+                    <div class="flex items-baseline justify-between gap-2">
+                      <dt class="text-ink-subtle">最近检查</dt>
+                      <dd class="tabular-nums font-medium text-ink-main">{{ overviewSummary.latestDate }}</dd>
+                    </div>
+                  </dl>
+                </div>
+
+                <div class="space-y-2 border-t border-line-subtle pt-5">
+                  <h2 class="text-caption font-semibold text-ink-subtle">双眼状态</h2>
+                  <div
+                    v-for="eyeKey in ['left', 'right']"
+                    :key="eyeKey"
+                    class="rounded-block bg-surface-pure p-3"
+                  >
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-label font-semibold text-ink-main">
+                        {{ eyeKey === "left" ? "左眼 OS" : "右眼 OD" }}
+                      </span>
+                      <button
+                        v-if="eyeReports[eyeKey]?.urls?.patient_report_url"
+                        type="button"
+                        class="text-caption font-medium text-sage-600 transition-opacity hover:opacity-75"
+                        @click="
+                          openReportPreview(
+                            eyeReports[eyeKey].urls.patient_report_url,
+                            `${eyeKey === 'left' ? '左眼' : '右眼'}检查解读单`
+                          )
+                        "
+                      >
+                        看报告
+                      </button>
+                    </div>
+                    <p
+                      v-if="hasPendingEye(eyeKey)"
+                      class="mt-1 text-caption font-medium text-apricot-700"
                     >
+                      有新照片待解读
+                    </p>
+                    <p
+                      v-else-if="eyeReports[eyeKey]"
+                      class="mt-1 text-caption text-ink-muted"
+                    >
+                      {{
+                        friendlyLevelTone(
+                          eyeReports[eyeKey].care_plan?.clinical_decision?.level,
+                          eyeReports[eyeKey].care_priority
+                        ).label
+                      }}
+                    </p>
+                    <p v-else class="mt-1 text-caption text-ink-subtle">暂无检查记录</p>
+                  </div>
+                </div>
+
+                <div class="border-t border-line-subtle pt-5">
+                  <h2 class="text-caption font-semibold text-ink-subtle">直接追问</h2>
+                  <div class="mt-2.5 flex flex-col gap-1">
+                    <button
+                      v-for="item in quickPrompts"
+                      :key="item.label"
+                      type="button"
+                      :disabled="sending"
+                      class="group flex items-center justify-between gap-2 rounded-block px-2.5 py-2 text-left text-label text-ink-muted transition-colors hover:bg-oat-surface hover:text-ink-main disabled:opacity-45"
+                      @click="sendChat(item)"
+                    >
+                      <span class="truncate">{{ item.label }}</span>
+                      <ArrowRight class="h-3.5 w-3.5 shrink-0 text-ink-subtle opacity-0 transition-opacity group-hover:opacity-100" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                class="mt-6 flex items-center justify-between border-t border-line-subtle pt-4 text-caption font-medium text-ink-muted transition-colors hover:text-ink-main"
+                @click="activeTab = 'archive'"
+              >
+                <span>查看完整历次影像</span>
+                <ArrowRight class="h-3.5 w-3.5" />
+              </button>
+            </aside>
+
+            <!-- Right Full-Height Document Stream Chat -->
+            <div class="flex min-w-0 flex-1 flex-col bg-surface-pure">
+              <div ref="chatScrollRef" aria-live="polite" class="stable-scroll flex-1 overflow-y-auto">
+                <div class="mx-auto w-full max-w-[720px] space-y-7 px-5 py-7 sm:px-8">
+                  <div
+                    v-for="msg in messages"
+                    :key="msg.id"
+                    class="msg-animate-in flex flex-col"
+                    :class="msg.who === 'user' ? 'items-end' : 'items-start'"
+                  >
+                    <!-- User turn: light neutral pill block, no heavy dark solid slab -->
+                    <div
+                      v-if="msg.who === 'user'"
+                      class="max-w-[78%] rounded-card bg-oat-low px-4 py-2.5 text-body leading-relaxed text-ink-main"
+                    >
+                      {{ msg.text }}
+                    </div>
+
+                    <!-- Assistant turn: open document-style prose directly on white surface (no bubble frame, no repeated avatar) -->
+                    <article v-else class="w-full min-w-0 text-body">
                       <div
                         v-if="msg.urgent_detected"
-                        class="mb-3 flex items-center gap-2 rounded-chip bg-rose-soft/80 px-3.5 py-2 text-label font-semibold text-rose-700"
+                        class="mb-3.5 flex items-center gap-2 rounded-block bg-rose-soft px-3.5 py-2.5 text-label font-medium text-rose-700"
                       >
                         <AlertTriangle class="h-4 w-4 shrink-0" />
                         <span>检测到眼科急症信号，请优先前往眼科急诊面诊。</span>
@@ -741,7 +838,7 @@ onMounted(async () => {
 
                       <div
                         v-if="msg.text"
-                        class="md-prose text-body leading-relaxed text-ink-main"
+                        class="md-prose text-body text-ink-main"
                         :class="msg.streaming ? 'streaming-caret' : ''"
                         v-html="renderSafeMarkdown(msg.text)"
                       />
@@ -753,7 +850,7 @@ onMounted(async () => {
 
                       <div
                         v-if="msg.reportUrl"
-                        class="mt-4 flex items-center justify-between gap-3 rounded-block border border-line-warm bg-oat-low/70 px-4 py-3"
+                        class="mt-4 flex items-center justify-between gap-3 rounded-block bg-oat-low px-4 py-3"
                       >
                         <span class="text-body-sm font-medium text-ink-main">已生成个人眼健康解读单</span>
                         <AppButton
@@ -761,7 +858,7 @@ onMounted(async () => {
                           size="sm"
                           @click="openReportPreview(msg.reportUrl, '个人眼健康解读单')"
                         >
-                          <FileText class="h-3.5 w-3.5 text-sage-700" />
+                          <FileText class="h-3.5 w-3.5 text-sage-600" />
                           <span>打开报告</span>
                         </AppButton>
                       </div>
@@ -785,6 +882,7 @@ onMounted(async () => {
                 input-id="patientChatInput"
                 :disabled="sending"
                 :quick-prompts="messages.length <= 2 ? quickPrompts : []"
+                frameless
                 placeholder="输入眼部感受、报告疑问或护眼问题..."
                 @submit="submitComposer"
                 @pick-prompt="sendChat"

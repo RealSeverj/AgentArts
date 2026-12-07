@@ -30,7 +30,7 @@ const cleanTitle = computed(() => {
 
 <template>
   <span
-    class="inline-flex items-center gap-1 rounded-full border font-semibold whitespace-nowrap"
+    class="inline-flex items-center gap-1 rounded-chip border font-medium whitespace-nowrap"
     :class="[meta.badgeClass, size === 'md' ? 'px-3 py-1 text-caption' : 'px-2.5 py-0.5 text-caption']"
   >
     <component :is="meta.icon" class="h-3 w-3 shrink-0" />

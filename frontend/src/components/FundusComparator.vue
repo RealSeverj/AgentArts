@@ -181,7 +181,7 @@ function swatchClass(code) {
               mode === m.id
                 ? m.id === 'overlay'
                   ? 'bg-apricot-600 font-semibold text-white'
-                  : 'bg-sage-600 font-semibold text-white'
+                  : 'bg-sage-600 font-semibold text-accent-ink'
                 : 'text-stone-300 hover:bg-white/10 hover:text-white'
             "
             @click="mode = m.id"
@@ -254,7 +254,7 @@ function swatchClass(code) {
             :style="{ left: `${splitPercent}%` }"
             @keydown="onSliderKeydown"
           >
-            <div class="absolute top-1/2 left-1/2 flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-white/60 bg-sage-700/90 text-white shadow-lg backdrop-blur-md">
+            <div class="absolute top-1/2 left-1/2 flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-white/60 bg-sage-700/90 text-accent-ink shadow-lg backdrop-blur-md">
               <SlidersHorizontal class="h-4 w-4" />
             </div>
           </div>

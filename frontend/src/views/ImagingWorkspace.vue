@@ -189,28 +189,28 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="stable-scroll relative h-full overflow-y-auto bg-cream-canvas">
+  <div class="stable-scroll relative h-full overflow-y-auto bg-surface-pure">
     <OpticalLoader
       :visible="initialLoading"
       label="正在连接拍片室终端..."
     />
 
-    <main class="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
-      <!-- Patient Identity & Registration Card -->
-      <section class="m3-surface rounded-card p-6">
-        <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h1 class="text-title-sm font-semibold text-ink-main">受检者建档</h1>
+    <main class="mx-auto max-w-6xl space-y-7 px-5 py-7 sm:px-8">
+      <!-- Patient Identity & Registration Section (open sheet, zero redundant outer box) -->
+      <section class="border-b border-line-subtle pb-7">
+        <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <h1 class="text-title font-bold text-ink-main">受检者建档</h1>
           <div v-if="patients.length" class="flex flex-wrap items-center gap-1.5">
             <span class="mr-1 text-caption text-ink-subtle">已有档案</span>
             <button
               v-for="p in patients"
               :key="p.phone"
               type="button"
-              class="m3-pressable tabular-nums rounded-full border px-3 py-1 text-caption font-medium transition-colors"
+              class="m3-pressable tabular-nums rounded-chip px-2.5 py-1 text-caption font-medium transition-colors"
               :class="
                 phone === p.phone
-                  ? 'border-sage-600 bg-sage-soft font-semibold text-sage-800'
-                  : 'border-line-warm bg-oat-low text-ink-muted hover:bg-oat-surface hover:text-ink-main'
+                  ? 'bg-sage-soft font-semibold text-sage-800'
+                  : 'bg-oat-low text-ink-muted hover:bg-oat-surface hover:text-ink-main'
               "
               @click="lookup(p.phone)"
             >
@@ -275,7 +275,7 @@ onMounted(async () => {
           <div class="space-y-4">
             <div class="flex items-center justify-between border-b border-line-subtle pb-3">
               <div class="flex items-center gap-2.5">
-                <span class="flex h-8 w-8 items-center justify-center rounded-chip bg-apricot-tint text-apricot-700">
+                <span class="flex h-7 w-7 items-center justify-center rounded-chip bg-oat-low text-ink-muted">
                   <Camera class="h-4 w-4" />
                 </span>
                 <h2 class="text-title-sm font-semibold text-ink-main">
@@ -308,7 +308,7 @@ onMounted(async () => {
               </span>
               <span
                 v-if="slots[eyeKey].dragOver"
-                class="absolute top-3 right-3 rounded-full bg-sage-600 px-2.5 py-0.5 text-caption font-semibold text-white"
+                class="absolute top-3 right-3 rounded-chip bg-sage-600 px-2.5 py-0.5 text-caption font-semibold text-accent-ink"
               >
                 松开以载入照片
               </span>

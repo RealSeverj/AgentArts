@@ -23,6 +23,7 @@ import {
   streamPortalChat,
 } from "../api/portal";
 import { appState, openReportPreview, setActivePatientPhone } from "../composables/useAppState";
+import { useTheme } from "../composables/useTheme";
 import { renderSafeMarkdown } from "../utils/safeMarkdown";
 import { DR_STAGES, formatMaskedPhone, getLevelMeta } from "../utils/levelTone";
 import FundusComparator from "../components/FundusComparator.vue";
@@ -52,12 +53,7 @@ const initialBooting = ref(true);
 const loadingReport = ref(false);
 const analyzing = ref(false);
 const liveScanHint = ref("准备运行六模型分析...");
-const doctorNightMode = ref(localStorage.getItem("retina_doctor_night") === "1");
-
-function toggleNightMode() {
-  doctorNightMode.value = !doctorNightMode.value;
-  localStorage.setItem("retina_doctor_night", doctorNightMode.value ? "1" : "0");
-}
+const { isDark: doctorNightMode, toggleNightMode } = useTheme();
 
 // Right collapsible AI clinical assistant drawer
 const assistantMessages = ref([
@@ -347,18 +343,17 @@ onMounted(async () => {
 
 <template>
   <div
-    :data-theme="doctorNightMode ? 'night' : undefined"
-    class="relative flex h-full overflow-hidden bg-cream-canvas text-ink-main"
+    class="relative flex h-full overflow-hidden bg-surface-pure text-ink-main"
   >
     <OpticalLoader
       :visible="initialBooting"
       label="正在加载阅片工作站..."
     />
 
-    <!-- Left Patient Queue (Clean list rows, no inner sticks or repetitive pills) -->
+    <!-- Left Patient Queue (Tonal rail sidebar + pure white main reading surface) -->
     <aside
       aria-label="接诊患者队列"
-      class="hidden w-68 shrink-0 flex-col border-r border-line-warm bg-card-warm lg:flex"
+      class="hidden w-68 shrink-0 flex-col border-r border-line-subtle bg-cream-canvas lg:flex"
     >
       <div class="space-y-2.5 border-b border-line-subtle p-3.5">
         <div class="relative">
@@ -407,7 +402,7 @@ onMounted(async () => {
               </span>
               <span
                 v-if="p.pending_count > 0"
-                class="tabular-nums rounded-full bg-apricot-soft px-2 py-0.5 text-caption font-semibold text-apricot-700"
+                class="tabular-nums rounded-chip bg-apricot-soft px-2 py-0.5 text-caption font-medium text-apricot-700"
               >
                 {{ p.pending_count }} 待阅
               </span>
@@ -442,27 +437,27 @@ onMounted(async () => {
             v-for="p in filteredPatients"
             :key="p.phone"
             type="button"
-            class="m3-pressable inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-caption font-semibold"
+            class="m3-pressable inline-flex shrink-0 items-center gap-1.5 rounded-block px-3 py-1.5 text-caption font-medium"
             :class="
               selectedPhone === p.phone
-                ? 'border-sage-600 bg-sage-600 text-white'
-                : 'border-line-warm bg-card-warm text-ink-main'
+                ? 'bg-sage-600 text-accent-ink'
+                : 'bg-oat-low text-ink-main'
             "
             @click="selectPatient(p.phone)"
           >
             <span>{{ p.name }}</span>
             <span
               v-if="p.pending_count > 0"
-              class="tabular-nums rounded-full px-1.5 py-0.5 text-caption font-bold"
-              :class="selectedPhone === p.phone ? 'bg-white/20 text-white' : 'bg-apricot-soft text-apricot-700'"
+              class="tabular-nums rounded-chip px-1.5 py-0.5 text-caption font-semibold"
+              :class="selectedPhone === p.phone ? 'bg-black/15 text-accent-ink' : 'bg-apricot-soft text-apricot-700'"
             >
               {{ p.pending_count }}
             </span>
           </button>
         </div>
 
-        <!-- Patient Clinical Banner -->
-        <section class="m3-surface rounded-card-compact p-4">
+        <!-- Patient Clinical Banner (integrated into continuous white sheet) -->
+        <section class="border-b border-line-subtle pb-4">
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div>
               <div class="flex flex-wrap items-center gap-2.5">
@@ -494,7 +489,7 @@ onMounted(async () => {
               size="sm"
               :aria-pressed="doctorNightMode"
               title="切换暗色阅片环境"
-              @click="toggleNightMode"
+              @click="toggleNightMode($event)"
             >
               <Sun v-if="doctorNightMode" class="h-4 w-4 text-apricot-700" />
               <Moon v-else class="h-4 w-4 text-ink-muted" />
@@ -905,7 +900,7 @@ onMounted(async () => {
           </AppButton>
         </div>
 
-        <div ref="assistantScrollRef" aria-live="polite" class="stable-scroll flex-1 space-y-3.5 overflow-y-auto bg-oat-low/45 p-4">
+        <div ref="assistantScrollRef" aria-live="polite" class="stable-scroll flex-1 space-y-5 overflow-y-auto bg-surface-pure px-4 py-5">
           <div
             v-for="m in assistantMessages"
             :key="m.id"
@@ -914,51 +909,43 @@ onMounted(async () => {
           >
             <div
               v-if="m.who === 'user'"
-              class="max-w-[85%] rounded-block rounded-br-chip bg-sage-600 px-3.5 py-2.5 text-label leading-relaxed text-white"
+              class="max-w-[85%] rounded-block bg-oat-low px-3.5 py-2 text-label leading-relaxed text-ink-main"
             >
               {{ m.text }}
             </div>
-            <div v-else class="flex w-full items-start gap-2">
-              <div
-                class="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sage-soft text-sage-700"
-                aria-hidden="true"
-              >
-                <Stethoscope class="h-3.5 w-3.5" />
-              </div>
-              <div class="min-w-0 flex-1 rounded-block rounded-bl-chip border border-line-subtle bg-surface-pure p-3.5 text-label shadow-2xs">
-                <ThinkingCapsule
-                  v-if="m.streaming && !m.text"
-                  :streaming="true"
-                  :has-text="false"
-                  :live-step="m.liveStep"
-                  :live-steps="m.liveSteps"
+            <div v-else class="w-full min-w-0 text-label">
+              <ThinkingCapsule
+                v-if="m.streaming && !m.text"
+                :streaming="true"
+                :has-text="false"
+                :live-step="m.liveStep"
+                :live-steps="m.liveSteps"
+                compact
+              />
+              <template v-else>
+                <div v-if="m.clinical_level" class="mb-2">
+                  <LevelBadge :level="m.clinical_level" />
+                </div>
+                <div
+                  class="md-prose text-label leading-relaxed text-ink-main"
+                  :class="m.streaming ? 'streaming-caret' : ''"
+                  v-html="renderSafeMarkdown(m.text)"
+                />
+                <RichMediaCards
+                  v-if="!m.streaming && m.media_cards?.length"
+                  :cards="m.media_cards"
                   compact
                 />
-                <template v-else>
-                  <div v-if="m.clinical_level" class="mb-2">
-                    <LevelBadge :level="m.clinical_level" />
-                  </div>
-                  <div
-                    class="md-prose text-label leading-relaxed text-ink-main"
-                    :class="m.streaming ? 'streaming-caret' : ''"
-                    v-html="renderSafeMarkdown(m.text)"
-                  />
-                  <RichMediaCards
-                    v-if="!m.streaming && m.media_cards?.length"
-                    :cards="m.media_cards"
-                    compact
-                  />
-                  <ThinkingCapsule
-                    :streaming="m.streaming"
-                    :has-text="Boolean(m.text)"
-                    :live-step="m.liveStep"
-                    :live-steps="m.liveSteps"
-                    :agent-trace="m.agent_trace"
-                    :citations="m.citations"
-                    compact
-                  />
-                </template>
-              </div>
+                <ThinkingCapsule
+                  :streaming="m.streaming"
+                  :has-text="Boolean(m.text)"
+                  :live-step="m.liveStep"
+                  :live-steps="m.liveSteps"
+                  :agent-trace="m.agent_trace"
+                  :citations="m.citations"
+                  compact
+                />
+              </template>
             </div>
           </div>
         </div>

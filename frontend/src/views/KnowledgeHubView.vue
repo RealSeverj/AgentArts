@@ -2,15 +2,10 @@
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
-  Sparkles,
   Search,
   Trash2,
   ArrowUpRight,
-  Stethoscope,
-  HeartHandshake,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Plus,
   Loader2,
 } from "lucide-vue-next";
@@ -25,7 +20,6 @@ import OpticalLoader from "../components/ui/OpticalLoader.vue";
 import AppCheckbox from "../components/ui/AppCheckbox.vue";
 import AppSelect from "../components/ui/AppSelect.vue";
 import AppButton from "../components/ui/AppButton.vue";
-import SegmentedControl from "../components/ui/SegmentedControl.vue";
 import RichMediaCards from "../components/ui/RichMediaCards.vue";
 import EmptyState from "../components/ui/EmptyState.vue";
 
@@ -59,8 +53,8 @@ const publishing = ref(false);
 const statusBanner = ref("");
 
 const perspectiveOptions = [
-  { value: "patient", label: "患者科普", icon: HeartHandshake },
-  { value: "doctor", label: "医生临床", icon: Stethoscope },
+  { value: "patient", label: "患者科普" },
+  { value: "doctor", label: "医生临床" },
 ];
 
 const categories = [
@@ -260,44 +254,53 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="stable-scroll relative h-full overflow-y-auto bg-cream-canvas">
+  <div class="stable-scroll relative h-full overflow-y-auto bg-surface-pure">
     <OpticalLoader
       :visible="initialLoading"
       label="正在加载眼科知识库..."
     />
 
-    <div class="mx-auto max-w-6xl space-y-5 px-4 py-6 pb-20 sm:px-6 md:pb-10">
-      <!-- Clean Single-Row Header -->
-      <header class="flex flex-wrap items-center justify-between gap-4">
-        <div class="flex items-baseline gap-3">
-          <h1 class="text-title font-bold tracking-tight text-ink-main sm:text-2xl">
-            眼科知识库
-          </h1>
-          <span class="tabular-nums text-label text-ink-subtle">
-            {{ visibleItems.length }} 条
-          </span>
+    <div class="mx-auto max-w-6xl space-y-6 px-5 py-7 pb-20 sm:px-8 md:pb-10">
+      <!-- Clean Header with Plain-Text Underline Tabs (No icon-stuffed pills, no sparkles) -->
+      <header class="flex flex-wrap items-center justify-between gap-4 border-b border-line-subtle pb-3">
+        <div class="flex flex-wrap items-baseline gap-6">
+          <div class="flex items-baseline gap-2.5">
+            <h1 class="text-title font-bold text-ink-main sm:text-2xl">
+              眼科知识库
+            </h1>
+            <span class="tabular-nums text-label text-ink-subtle">
+              {{ visibleItems.length }} 条
+            </span>
+          </div>
+
+          <div role="tablist" aria-label="切换阅读视角" class="flex items-center gap-5">
+            <button
+              v-for="opt in perspectiveOptions"
+              :key="opt.value"
+              type="button"
+              role="tab"
+              :aria-selected="perspective === opt.value"
+              class="relative -mb-[13px] pb-3 text-body-sm transition-colors"
+              :class="
+                perspective === opt.value
+                  ? 'font-semibold text-ink-main after:absolute after:right-0 after:bottom-0 after:left-0 after:h-[2px] after:bg-sage-600'
+                  : 'font-medium text-ink-muted hover:text-ink-main'
+              "
+              @click="perspective = opt.value"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2.5">
-          <SegmentedControl
-            v-model="perspective"
-            :options="perspectiveOptions"
-            size="sm"
-            semantics="tabs"
-            aria-label="切换阅读视角"
-          />
-
-          <AppButton
-            variant="accent"
-            size="md"
-            @click="curateOpen = !curateOpen"
-          >
-            <Sparkles class="h-4 w-4" />
-            <span>{{ curateOpen ? "收起采集" : "采集新条目" }}</span>
-            <ChevronUp v-if="curateOpen" class="h-4 w-4" />
-            <ChevronDown v-else class="h-4 w-4" />
-          </AppButton>
-        </div>
+        <AppButton
+          :variant="curateOpen ? 'secondary' : 'primary'"
+          size="sm"
+          @click="curateOpen = !curateOpen"
+        >
+          <Plus v-if="!curateOpen" class="h-4 w-4" />
+          <span>{{ curateOpen ? "收起采集" : "采集新条目" }}</span>
+        </AppButton>
       </header>
 
       <div
@@ -320,7 +323,7 @@ onMounted(async () => {
         :inert="!curateOpen || undefined"
       >
         <div class="overflow-hidden">
-          <section class="m3-surface space-y-3.5 rounded-card border border-apricot-soft bg-surface-pure p-5 sm:p-6">
+          <section class="space-y-4 rounded-card-compact bg-oat-low p-5 sm:p-6">
             <h2 class="text-title-sm font-semibold text-ink-main">自主检索与编撰</h2>
 
             <div class="flex flex-col gap-2.5 sm:flex-row sm:items-center">
@@ -362,7 +365,7 @@ onMounted(async () => {
                   v-for="preset in topicPresets"
                   :key="preset"
                   type="button"
-                  class="rounded-full border border-line-warm bg-oat-low px-3 py-1 text-caption font-medium text-ink-muted transition hover:border-sage-500 hover:bg-sage-tint hover:text-sage-800"
+                  class="rounded-chip bg-surface-pure px-2.5 py-1 text-caption font-medium text-ink-muted transition hover:text-ink-main"
                   @click="curateTopic = preset"
                 >
                   {{ preset }}
@@ -392,7 +395,7 @@ onMounted(async () => {
                     class="relative z-10 mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-full"
                     :class="
                       curating && idx === curateSteps.length - 1
-                        ? 'bg-sage-600 text-white ring-4 ring-sage-soft'
+                        ? 'bg-sage-600 text-accent-ink ring-4 ring-sage-soft'
                         : 'bg-sage-tint text-sage-700 ring-1 ring-sage-300'
                     "
                   >
@@ -467,8 +470,8 @@ onMounted(async () => {
         </div>
       </div>
 
-      <!-- Search Bar & Single-Row Category Filter Pills -->
-      <section class="m3-surface space-y-3 rounded-card p-4 sm:p-5">
+      <!-- Search Bar & Single-Row Category Filter (integrated borderless toolbar) -->
+      <section class="space-y-3 border-b border-line-subtle pb-5">
         <div class="relative sm:max-w-md">
           <Search class="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
           <label for="knowledgeSearchInput" class="sr-only">搜索眼科知识条目</label>
@@ -481,16 +484,16 @@ onMounted(async () => {
           />
         </div>
 
-        <div class="scroll-fade-x flex gap-1.5 overflow-x-auto px-1 pb-0.5">
+        <div class="scroll-fade-x flex gap-1.5 overflow-x-auto pb-0.5">
           <button
             v-for="cat in categories"
             :key="cat.id"
             type="button"
-            class="m3-pressable shrink-0 rounded-full px-3.5 py-1.5 text-caption font-semibold transition-colors"
+            class="m3-pressable shrink-0 rounded-chip px-3 py-1.5 text-caption font-medium transition-colors"
             :class="
               activeCategory === cat.id
-                ? 'bg-sage-600 text-white shadow-2xs'
-                : 'bg-oat-low text-ink-muted hover:bg-sage-tint hover:text-sage-800'
+                ? 'bg-sage-soft font-semibold text-sage-800'
+                : 'bg-oat-low text-ink-muted hover:bg-oat-surface hover:text-ink-main'
             "
             @click="activeCategory = cat.id"
           >
@@ -524,7 +527,7 @@ onMounted(async () => {
               <div class="flex flex-wrap items-center gap-1.5">
                 <code
                   class="rounded-full px-2.5 py-0.5 text-caption font-bold"
-                  :class="item.is_custom ? 'bg-sage-600 text-white' : 'bg-oat-low text-sage-800 ring-1 ring-line-subtle'"
+                  :class="item.is_custom ? 'bg-sage-600 text-accent-ink' : 'bg-oat-low text-sage-800'"
                 >
                   {{ item.code }}
                 </code>

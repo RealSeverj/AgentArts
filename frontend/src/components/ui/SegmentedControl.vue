@@ -53,19 +53,14 @@ function pick(opt) {
     :is="semantics === 'nav' ? 'nav' : 'div'"
     :aria-label="ariaLabel || undefined"
     :role="semantics === 'tabs' ? 'tablist' : semantics === 'group' ? 'group' : undefined"
-    class="relative grid shrink-0 rounded-full border p-1"
-    :class="
-      surface === 'card'
-        ? 'border-line-subtle bg-card-warm shadow-2xs'
-        : 'border-line-warm bg-oat-low'
-    "
+    class="relative grid shrink-0 rounded-block bg-oat-low p-[3px]"
     :style="{ gridTemplateColumns: `repeat(${itemCount}, minmax(0, 1fr))` }"
   >
     <span
       aria-hidden="true"
-      class="pointer-events-none absolute top-1 bottom-1 left-1 rounded-full bg-sage-600 shadow-xs motion-safe:transition-transform motion-safe:duration-300 motion-safe:ease-[cubic-bezier(0.2,0,0,1)]"
+      class="pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] rounded-chip bg-surface-thumb shadow-[var(--shadow-thumb)] motion-safe:transition-transform motion-safe:duration-280 motion-safe:ease-[cubic-bezier(0.2,0,0,1)]"
       :style="{
-        width: `calc((100% - 8px) / ${itemCount})`,
+        width: `calc((100% - 6px) / ${itemCount})`,
         transform: `translateX(${activeIndex * 100}%)`,
       }"
     />
@@ -80,12 +75,12 @@ function pick(opt) {
       :aria-selected="semantics === 'tabs' ? activeIndex === idx : undefined"
       :aria-current="semantics === 'nav' && activeIndex === idx ? 'page' : undefined"
       :aria-pressed="semantics === 'group' ? activeIndex === idx : undefined"
-      class="relative z-10 inline-flex items-center justify-center gap-1.5 rounded-full font-semibold whitespace-nowrap transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-45"
+      class="relative z-10 inline-flex items-center justify-center gap-1.5 rounded-chip whitespace-nowrap transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-45"
       :class="[
         size === 'sm' ? 'min-h-7 px-2.5 text-caption sm:px-3' : 'min-h-8 px-3 text-label sm:px-3.5',
         activeIndex === idx
-          ? 'text-white'
-          : 'text-ink-muted hover:bg-surface-pure/65 hover:text-ink-main',
+          ? 'font-semibold text-ink-main'
+          : 'font-medium text-ink-muted hover:text-ink-main',
       ]"
       @click="pick(opt)"
     >

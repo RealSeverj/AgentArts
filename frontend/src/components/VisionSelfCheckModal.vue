@@ -328,7 +328,7 @@ function submitDryEyeToAgent() {
                   class="m3-pressable min-h-9 rounded-chip border py-1.5 text-label font-semibold transition-all"
                   :class="
                     dryScores[q.id] === opt.val
-                      ? 'border-sage-600 bg-sage-600 text-white shadow-2xs'
+                      ? 'border-sage-600 bg-sage-600 text-accent-ink shadow-2xs'
                       : 'border-line-warm bg-oat-low text-ink-muted hover:bg-oat-surface hover:text-ink-main'
                   "
                   @click="dryScores[q.id] = opt.val"

@@ -109,10 +109,12 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", handleOutside)
       :aria-expanded="open"
       aria-haspopup="listbox"
       :disabled="disabled"
-      class="flex w-full items-center justify-between gap-2 rounded-block border border-line-strong bg-surface-pure text-left text-ink-main transition-all duration-150 hover:border-ink-muted disabled:cursor-not-allowed disabled:opacity-50"
+      class="flex w-full items-center justify-between gap-2 rounded-block border-[1.5px] text-left text-ink-main transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-50"
       :class="[
-        size === 'sm' ? 'min-h-9 px-3 py-1.5 text-label' : 'min-h-11 px-3.5 py-2 text-body',
-        open ? 'border-sage-600 ring-3 ring-sage-600/15' : '',
+        size === 'sm' ? 'min-h-9 px-3 py-1.5 text-label' : 'min-h-10.5 px-3.5 py-2 text-body',
+        open
+          ? 'border-sage-600 bg-surface-pure ring-3 ring-sage-600/15'
+          : 'border-transparent bg-oat-low hover:bg-oat-surface',
       ]"
       @click="toggle"
       @keydown="onKeydown"
@@ -130,7 +132,7 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", handleOutside)
       <ul
         v-if="open"
         role="listbox"
-        class="absolute left-0 right-0 z-50 mt-1.5 max-h-64 overflow-y-auto rounded-block border border-line-warm bg-card-warm p-1.5 shadow-elevated"
+        class="absolute left-0 right-0 z-50 mt-1.5 max-h-64 overflow-y-auto rounded-card border border-line-subtle bg-card-warm p-1.5 shadow-elevated"
       >
         <li
           v-for="(opt, idx) in options"
