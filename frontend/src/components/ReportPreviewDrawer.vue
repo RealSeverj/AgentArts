@@ -2,6 +2,7 @@
 import { ref, watch } from "vue";
 import { X, ExternalLink, Printer } from "lucide-vue-next";
 import { useDialogAnimation } from "../composables/useDialogAnimation";
+import { useTheme } from "../composables/useTheme";
 import OpticalLoader from "./ui/OpticalLoader.vue";
 import AppButton from "./ui/AppButton.vue";
 
@@ -24,6 +25,27 @@ const emit = defineEmits(["close"]);
 const dialogRef = ref(null);
 const frameRef = ref(null);
 const frameLoading = ref(false);
+const { seed, scheme } = useTheme();
+
+function syncIframeTheme() {
+  try {
+    frameRef.value?.contentWindow?.postMessage(
+      { type: "retina-theme", seed: seed.value, scheme: scheme.value },
+      "*"
+    );
+  } catch {
+    // Ignore cross-origin frames if any
+  }
+}
+
+watch([seed, scheme], () => {
+  if (props.open) syncIframeTheme();
+});
+
+function handleFrameLoad() {
+  frameLoading.value = false;
+  syncIframeTheme();
+}
 
 watch(
   () => [props.open, props.url],
@@ -45,7 +67,12 @@ const { onDialogBackdropClick } = useDialogAnimation(
 
 function printReport() {
   try {
-    frameRef.value?.contentWindow?.print();
+    const win = frameRef.value?.contentWindow;
+    if (win && typeof win.exportPdf === "function") {
+      win.exportPdf();
+    } else if (win) {
+      win.print();
+    }
   } catch {
     if (props.url) window.open(props.url, "_blank", "noopener,noreferrer");
   }
@@ -109,7 +136,7 @@ function printReport() {
           :src="url"
           :title="title"
           class="h-full w-full border-0"
-          @load="frameLoading = false"
+          @load="handleFrameLoad"
         />
       </div>
     </div>

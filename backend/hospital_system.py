@@ -37,11 +37,11 @@ PHONE_RE = re.compile(r"(?<!\d)(1[3-9]\d{9})(?!\d)")
 EYE_CN = {"left": "左眼", "right": "右眼"}
 EYE_MEDICAL = {"left": "左眼（OS）", "right": "右眼（OD）"}
 CARE_LEVEL_STYLE = """
-  .care-level{display:inline-block;border-radius:999px;padding:2px 10px;font-weight:700;font-size:12px;white-space:nowrap;background:#efe8dc;color:#615b52;border:1px solid #e6ded2}
-  .care-level-l4{background:#fdeceb;color:#9e2a2b;border-color:#f6c8c5}
-  .care-level-l3{background:#fdf1e6;color:#9a4b1c;border-color:#f3d1b3}
-  .care-level-l2{background:#fbf6e2;color:#7d6014;border-color:#ece0ae}
-  .care-level-l1{background:#eef5f0;color:#335240;border-color:#c9dec9}
+  .care-level{display:inline-flex;align-items:center;border-radius:6px;padding:2px 8px;font-weight:600;font-size:12px;line-height:1.4;white-space:nowrap;font-variant-numeric:tabular-nums;background:var(--bg-subtle);color:var(--ink-muted);border:1px solid var(--line)}
+  .care-level-l4{background:var(--l4-bg);color:var(--l4-fg);border-color:var(--l4-bd)}
+  .care-level-l3{background:var(--l3-bg);color:var(--l3-fg);border-color:var(--l3-bd)}
+  .care-level-l2{background:var(--l2-bg);color:var(--l2-fg);border-color:var(--l2-bd)}
+  .care-level-l1{background:var(--l1-bg);color:var(--l1-fg);border-color:var(--l1-bd)}
 """
 
 
@@ -966,73 +966,171 @@ class HospitalSystemStore:
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>{escape(patient.get('name', '患者'))}的个人眼健康解读单</title>
+<script>
+(function(){{
+  var root = document.documentElement;
+  try {{ if (window.self !== window.top) root.classList.add('in-iframe'); }} catch(e) {{ root.classList.add('in-iframe'); }}
+  function apply(seed, scheme) {{
+    var s = (seed === 'sage' || seed === 'slate' || seed === 'ink' || seed === 'clay') ? seed : 'sage';
+    root.dataset.seed = s;
+    if (scheme === 'light' || scheme === 'dark') {{ root.dataset.theme = scheme; root.style.colorScheme = scheme; }}
+    else {{ delete root.dataset.theme; root.style.colorScheme = 'light dark'; }}
+  }}
+  function sync() {{
+    try {{ apply(localStorage.getItem('retina-seed') || 'sage', localStorage.getItem('retina-scheme') || 'system'); }}
+    catch(e) {{ apply('sage', 'system'); }}
+  }}
+  sync();
+  window.addEventListener('storage', sync);
+  window.addEventListener('message', function(ev) {{
+    if (ev && ev.data && ev.data.type === 'retina-theme') apply(ev.data.seed, ev.data.scheme);
+  }});
+}})();
+</script>
 <style>
   @page{{size:A4 portrait;margin:13mm 12mm}}
+  :root{{
+    color-scheme:light dark;
+    --bg-page:light-dark(#f5f6f8,#111214);
+    --bg-paper:light-dark(#ffffff,#17181b);
+    --bg-subtle:light-dark(#f4f5f7,#1f2126);
+    --ink-main:light-dark(#18191b,#eceef2);
+    --ink-muted:light-dark(#5c6068,#a0a5b0);
+    --ink-faint:light-dark(#7d828c,#767b86);
+    --line:light-dark(#e3e5ea,#2c2f36);
+    --line-subtle:light-dark(#eceef2,#24272d);
+    --accent:light-dark(oklch(0.47 0.085 154),oklch(0.73 0.095 154));
+    --accent-hover:light-dark(oklch(0.41 0.085 154),oklch(0.79 0.095 154));
+    --accent-ink:light-dark(#ffffff,#111613);
+    --l4-bg:light-dark(#fef2f2,rgba(220,38,38,.14));
+    --l4-fg:light-dark(#b42318,#fca5a5);
+    --l4-bd:light-dark(#fecaca,rgba(248,113,113,.32));
+    --l3-bg:light-dark(#fff7ed,rgba(234,88,12,.14));
+    --l3-fg:light-dark(#b54708,#fdba74);
+    --l3-bd:light-dark(#fed7aa,rgba(251,146,60,.32));
+    --l2-bg:light-dark(#fefce8,rgba(202,138,4,.15));
+    --l2-fg:light-dark(#854d0e,#fde047);
+    --l2-bd:light-dark(#fef08a,rgba(250,204,21,.28));
+    --l1-bg:light-dark(#f0fdf4,rgba(22,163,74,.14));
+    --l1-fg:light-dark(#166534,#86efac);
+    --l1-bd:light-dark(#bbf7d0,rgba(74,222,128,.28));
+    --info-bg:var(--bg-subtle);
+    --info-fg:var(--ink-main);
+    --info-bd:var(--line);
+  }}
+  :root[data-seed="slate"]{{
+    --accent:light-dark(oklch(0.47 0.085 248),oklch(0.73 0.095 248));
+    --accent-hover:light-dark(oklch(0.41 0.085 248),oklch(0.79 0.095 248));
+    --accent-ink:light-dark(#ffffff,#0e141c);
+  }}
+  :root[data-seed="ink"]{{
+    --accent:light-dark(oklch(0.24 0.010 250),oklch(0.91 0.008 250));
+    --accent-hover:light-dark(oklch(0.18 0.010 250),oklch(0.96 0.008 250));
+    --accent-ink:light-dark(#ffffff,#141518);
+  }}
+  :root[data-seed="clay"]{{
+    --accent:light-dark(oklch(0.50 0.115 44),oklch(0.75 0.115 44));
+    --accent-hover:light-dark(oklch(0.44 0.115 44),oklch(0.81 0.115 44));
+    --accent-ink:light-dark(#ffffff,#1a120d);
+  }}
   *{{box-sizing:border-box}}
-  body{{margin:0;padding:24px 16px;background:#fbf8f3;color:#25231f;font:14.5px/1.75 "PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-  .wrap{{max-width:840px;margin:0 auto}}
-  .toolbar{{display:flex;justify-content:space-between;align-items:center;gap:12px;background:#fffdf9;border:1px solid #e6ded2;border-radius:18px;padding:12px 18px;margin-bottom:16px;box-shadow:0 2px 8px rgba(37,35,31,.04)}}
-  .toolbar span{{font-size:13px;color:#615b52}}
-  .toolbar strong{{color:#25231f}}
-  .btn{{border:none;background:#446853;color:#fff;padding:9px 18px;border-radius:999px;font-weight:700;font-size:13px;cursor:pointer;transition:background .15s ease}}
-  .btn:hover{{background:#335240}}
-  .hero{{background:#fffdf9;border:1px solid #e6ded2;border-radius:22px;padding:24px 26px;margin-bottom:16px;box-shadow:0 2px 10px rgba(37,35,31,.04)}}
-  .hero.tone-ok{{border-left:5px solid #446853;background:linear-gradient(135deg,#fffdf9 0%,#eef5f0 100%)}}
-  .hero.tone-urgent{{border-left:5px solid #b9382c;background:linear-gradient(135deg,#fffdf9 0%,#fdeceb 100%)}}
-  .hero.tone-warn{{border-left:5px solid #d6763f;background:linear-gradient(135deg,#fffdf9 0%,#fdf5ee 100%)}}
-  .hero.tone-mild{{border-left:5px solid #b58922;background:linear-gradient(135deg,#fffdf9 0%,#fbf6e2 100%)}}
-  .hero.tone-info{{border-left:5px solid #597f69;background:linear-gradient(135deg,#fffdf9 0%,#f6f1e9 100%)}}
+  body{{margin:0;padding:28px 16px 40px;background:var(--bg-page);color:var(--ink-main);font:14.5px/1.75 "Inter","Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+  html.in-iframe body{{padding:0;background:var(--bg-paper)}}
+  .wrap{{max-width:820px;margin:0 auto}}
+  .toolbar{{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;padding:0 2px}}
+  html.in-iframe .toolbar{{display:none}}
+  .toolbar span{{font-size:12.5px;color:var(--ink-muted)}}
+  .toolbar strong{{color:var(--ink-main);font-weight:600}}
+  .btn{{border:none;background:var(--accent);color:var(--accent-ink);padding:7px 14px;border-radius:8px;font-weight:500;font-size:13px;cursor:pointer;transition:background .15s ease}}
+  .btn:hover{{background:var(--accent-hover)}}
+  .sheet{{background:var(--bg-paper);border:1px solid var(--line);border-radius:12px;padding:32px 36px 36px}}
+  html.in-iframe .sheet{{border:none;border-radius:0;padding:26px 32px 40px;max-width:none}}
+  .hero{{padding-bottom:22px}}
+  h1{{margin:0 0 10px;font-size:21px;font-weight:600;color:var(--ink-main);letter-spacing:-0.01em;line-height:1.35}}
+  .meta{{font-size:12.5px;color:var(--ink-muted);display:flex;flex-wrap:wrap;gap:6px 18px;font-variant-numeric:tabular-nums}}
+  .status-box{{margin-top:18px;padding:15px 18px;border-radius:8px;border:1px solid var(--info-bd);background:var(--info-bg)}}
+  .hero.tone-ok .status-box{{background:var(--l1-bg);border-color:var(--l1-bd)}}
+  .hero.tone-urgent .status-box{{background:var(--l4-bg);border-color:var(--l4-bd)}}
+  .hero.tone-warn .status-box{{background:var(--l3-bg);border-color:var(--l3-bd)}}
+  .hero.tone-mild .status-box{{background:var(--l2-bg);border-color:var(--l2-bd)}}
+  .status-head{{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0;font-weight:600;font-size:15px;color:var(--ink-main);line-height:1.5}}
+  .status-desc{{margin:7px 0 0;font-size:13.5px;color:var(--ink-muted);line-height:1.7}}
 {CARE_LEVEL_STYLE}
-  h1{{margin:0 0 10px;font-size:22px;color:#243c2e;letter-spacing:.2px}}
-  .meta{{font-size:12.5px;color:#615b52;display:flex;flex-wrap:wrap;gap:8px 16px;padding-bottom:12px;border-bottom:1px solid #efe8dd}}
-  .card{{background:#fffdf9;border:1px solid #e6ded2;border-radius:20px;padding:18px 22px;margin-bottom:14px;break-inside:avoid}}
-  .card h2{{margin:0 0 10px;font-size:15.5px;color:#335240;padding-left:10px;border-left:3.5px solid #446853}}
-  .card ul{{margin:6px 0 0;padding-left:20px;color:#3d3933}}
-  .card li{{margin-bottom:5px}}
-  .imgs{{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}}
-  figure{{margin:0;background:#1b1a17;border-radius:16px;padding:10px;color:#e7e2d9;break-inside:avoid}}
-  figure img{{width:100%;border-radius:10px;display:block}}
-  figcaption{{font-size:12px;margin-top:8px;text-align:center;color:#cfc7ba}}
+  .card{{border-top:1px solid var(--line-subtle);padding:20px 0 2px;margin-top:20px;break-inside:avoid}}
+  .card:first-of-type{{margin-top:0}}
+  .card h2{{margin:0 0 12px;font-size:14.5px;font-weight:600;color:var(--ink-main);letter-spacing:0.01em}}
+  .card p{{margin:0 0 8px;color:var(--ink-main);font-size:14px}}
+  .card ul{{margin:8px 0 0;padding-left:18px;color:var(--ink-main);font-size:14px}}
+  .card li{{margin-bottom:6px;line-height:1.7}}
+  .card li::marker{{color:var(--ink-faint)}}
+  .kv-row{{display:flex;flex-wrap:wrap;gap:8px 28px;padding:10px 14px;border-radius:8px;background:var(--bg-subtle);margin-bottom:12px;font-size:13.5px}}
+  .kv-row p{{margin:0}}
+  .kv-row strong{{color:var(--ink-muted);font-weight:500;margin-right:6px}}
+  .safety-note{{margin-top:12px !important;padding:10px 12px;border-radius:8px;background:var(--bg-subtle);font-size:12.5px !important;color:var(--ink-muted) !important;line-height:1.65}}
+  .imgs{{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px;margin-top:4px}}
+  figure{{margin:0;background:#141514;border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:10px;color:#e5e7eb;break-inside:avoid}}
+  figure img{{width:100%;border-radius:6px;display:block}}
+  figcaption{{font-size:12px;margin-top:8px;text-align:center;color:#9ca3af}}
+  @media(max-width:640px){{
+    .sheet,html.in-iframe .sheet{{padding:20px 18px 28px}}
+  }}
   @media print{{
-    body{{padding:0;background:#ffffff;font-size:13px}}
-    .no-print{{display:none !important}}
-    .hero,.card{{box-shadow:none;background:#ffffff !important;border-color:#d8cfc2}}
+    :root{{
+      color-scheme:light !important;
+      --bg-page:#ffffff;--bg-paper:#ffffff;--bg-subtle:#f6f7f9;
+      --ink-main:#18191b;--ink-muted:#555a62;--ink-faint:#7a808a;
+      --line:#d6dae0;--line-subtle:#e5e7eb;
+      --l4-bg:#fef2f2;--l4-fg:#b42318;--l4-bd:#f5c2c7;
+      --l3-bg:#fff7ed;--l3-fg:#b54708;--l3-bd:#f9d2a7;
+      --l2-bg:#fefce8;--l2-fg:#854d0e;--l2-bd:#f3e19a;
+      --l1-bg:#f0fdf4;--l1-fg:#166534;--l1-bd:#bce3c7;
+    }}
+    body,html.in-iframe body{{padding:0;background:#ffffff;font-size:13px}}
+    .no-print,.toolbar{{display:none !important}}
+    .sheet,html.in-iframe .sheet{{border:none;border-radius:0;padding:0;box-shadow:none}}
     .imgs{{grid-template-columns:1fr 1fr !important}}
   }}
 </style>
 <div class="wrap">
   <div class="toolbar no-print">
-    <span><strong>患者版通俗解读单</strong> · 永久关联档案（可随时回来打印）</span>
-    <button class="btn" type="button" onclick="window.print()">导出 / 打印标准 A4 PDF</button>
+    <span><strong>患者版通俗解读单</strong> · 永久关联档案</span>
+    <button class="btn" type="button" onclick="window.print()">打印 / 导出 PDF</button>
   </div>
-  <header class="hero {tone_cls}">
-    <h1>{escape(patient.get('name', ''))}先生/女士的{eye_cn}眼健康解读单</h1>
-    <div class="meta">
-      <span>档案手机号：{escape(patient.get('phone', ''))}</span>
-      <span>检查眼别：{eye_cn}</span>
-      <span>分析时间：{escape(rep['analyzed_utc'][:10])}</span>
-      <span>报告号：{escape(rep['report_id'])}</span>
-    </div>
-    <p style="margin:12px 0 0;font-weight:700;font-size:16px;">{_decision_badge(level)} {escape(headline)}</p>
-    <p style="margin:6px 0 0;">{escape(comfort)}</p>
-  </header>
-  {findings_section}
-  {comp_html}
-  <section class="card">
-    <h2>给您的贴心行动建议</h2>
-    <p><strong>建议时限</strong> {escape(care['followup_time'])}</p>
-    {destination_html}
-    <ul>{"".join(f"<li>{escape(a)}</li>" for a in care.get("actions", []))}</ul>
-    <p style="font-size:13px;color:#64748b;margin-top:10px;">{escape(safety_note)}</p>
-  </section>
-  <section class="card">
-    <h2>医院同步的眼底照片</h2>
-    <div class="imgs">
-      <figure><img src="original.jpg" alt="本次眼底原图"><figcaption>您的{eye_cn}清晰眼底照片</figcaption></figure>
-      {overlay_fig}
-    </div>
-  </section>
+  <article class="sheet">
+    <header class="hero {tone_cls}">
+      <h1>{escape(patient.get('name', ''))}先生/女士的{eye_cn}眼健康解读单</h1>
+      <div class="meta">
+        <span>档案手机号：{escape(patient.get('phone', ''))}</span>
+        <span>检查眼别：{eye_cn}</span>
+        <span>分析时间：{escape(rep['analyzed_utc'][:10])}</span>
+        <span>报告号：{escape(rep['report_id'])}</span>
+      </div>
+      <div class="status-box">
+        <p class="status-head">{_decision_badge(level)}<span>{escape(headline)}</span></p>
+        <p class="status-desc">{escape(comfort)}</p>
+      </div>
+    </header>
+    {findings_section}
+    {comp_html}
+    <section class="card">
+      <h2>给您的贴心行动建议</h2>
+      <div class="kv-row">
+        <p><strong>建议时限</strong>{escape(care['followup_time'])}</p>
+        {destination_html}
+      </div>
+      <ul>{"".join(f"<li>{escape(a)}</li>" for a in care.get("actions", []))}</ul>
+      {f'<p class="safety-note">{escape(safety_note)}</p>' if safety_note else ''}
+    </section>
+    <section class="card">
+      <h2>医院同步的眼底照片</h2>
+      <div class="imgs">
+        <figure><img src="original.jpg" alt="本次眼底原图"><figcaption>您的{eye_cn}清晰眼底照片</figcaption></figure>
+        {overlay_fig}
+      </div>
+    </section>
+  </article>
 </div>
 </html>"""
 
