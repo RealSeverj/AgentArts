@@ -32,6 +32,7 @@ import OpticalLoader from "../components/ui/OpticalLoader.vue";
 import ThinkingCapsule from "../components/ui/ThinkingCapsule.vue";
 import ChatComposer from "../components/ui/ChatComposer.vue";
 import RichMediaCards from "../components/ui/RichMediaCards.vue";
+import InquiryCard from "../components/ui/InquiryCard.vue";
 import AppButton from "../components/ui/AppButton.vue";
 import EmptyState from "../components/ui/EmptyState.vue";
 
@@ -73,22 +74,45 @@ const recommendAmsler = computed(() =>
 );
 
 // Chat state
-const messages = ref([
-  {
+function createWelcomeMessage() {
+  return {
     id: "welcome-p",
     who: "agent",
-    text: "您好！我是您的个人眼健康管家。您可以直接问我检查报告的意思、眼睛最近的变化，或者咨询任何日常护眼和眼部不适问题。",
+    text: "您好，我是您的个人眼健康管家。看检查报告、说说眼睛哪里不舒服，或者想了解日常护眼常识，都可以直接告诉我。",
     streaming: false,
     liveStep: null,
     liveSteps: [],
     agent_trace: [],
     citations: [],
-  },
-]);
+  };
+}
+const messages = ref([createWelcomeMessage()]);
 const chatInput = ref("");
+const chatMode = ref("auto"); // auto | symptom | education | report_or_diagnose
 const sending = ref(false);
 const chatScrollRef = ref(null);
 let scrollRafId = 0;
+
+const chatModeOptions = [
+  { value: "auto", label: "智能识别", placeholder: "说说眼睛的感受、护眼疑问或报告问题..." },
+  { value: "symptom", label: "智能问诊", placeholder: "告诉我哪里不舒服（比如发糊、眼干、黑影或看直线发弯），我一步步帮您理清楚..." },
+  { value: "education", label: "医学科普", placeholder: "想了解哪种眼病、检查项目或日常护眼小常识都可以问我..." },
+  { value: "report_or_diagnose", label: "报告解读", placeholder: "输入想了解的眼别（如左眼/右眼最新报告）..." },
+];
+
+const activeChatPlaceholder = computed(
+  () => chatModeOptions.find((m) => m.value === chatMode.value)?.placeholder || "输入眼部感受、报告疑问或护眼问题..."
+);
+
+function openCompanionMode(mode) {
+  chatMode.value = mode;
+  activeTab.value = "chat";
+}
+
+function resetChatConversation() {
+  if (sending.value) return;
+  messages.value = [createWelcomeMessage()];
+}
 
 const greeting = computed(() => {
   const hour = new Date().getHours();
@@ -114,10 +138,26 @@ const overviewSummary = computed(() => {
   return { latestDate, followupText, pendingCount };
 });
 
+const inquiryQuickPrompts = [
+  { label: "眼睛发糊/视力下降", action: "symptom", eye: "auto", query: "我最近感觉眼睛看东西有点发糊，能一步步帮我问诊看看吗？" },
+  { label: "眼干、发痒或视疲劳", action: "symptom", eye: "auto", query: "最近眼睛总是干涩发痒，还有点红血丝，该怎么处理呢？" },
+  { label: "看直线发弯/中心发暗", action: "symptom", eye: "auto", query: "我感觉看门框和直线有点发弯，需要去医院做什么检查呀？" },
+  { label: "眼前黑影飘和闪光感", action: "symptom", eye: "auto", query: "我最近突然觉得眼前有黑影飘，还有闪光感，需要马上去医院吗？" },
+];
+
+const scienceQuickPrompts = [
+  { label: "青光眼怎么发生和预防", action: "education", eye: "auto", query: "青光眼一般是怎么发生的呀，平常生活要注意些什么呢？" },
+  { label: "白内障滴眼药水管用吗", action: "education", eye: "auto", query: "白内障是怎么回事，滴眼药水能把白内障滴好吗？" },
+  { label: "豹纹状眼底和玻璃膜疣", action: "education", eye: "auto", query: "体检报告写了豹纹状眼底和玻璃膜疣，这是不是严重眼病呀？" },
+  { label: "散瞳和眼底扫描须知", action: "education", eye: "auto", query: "去医院做放大瞳孔查眼底和眼底扫描，前后要注意些什么？" },
+];
+
 const quickPrompts = [
+  inquiryQuickPrompts[0],
+  inquiryQuickPrompts[1],
+  scienceQuickPrompts[0],
+  scienceQuickPrompts[1],
   { label: "解读左眼最新检查", action: "report_or_diagnose", eye: "left", query: "能帮我解读一下我左眼的最新检查结果吗？" },
-  { label: "眼前有黑影飘和闪光感", action: "symptom", eye: "auto", query: "我最近突然觉得眼前有黑影飘，还有闪光感，需要马上去医院吗？" },
-  { label: "豹纹状眼底要紧吗", action: "education", eye: "auto", query: "体检报告写了豹纹状眼底和玻璃膜疣，这是不是严重眼病呀？" },
 ];
 
 function latestImageForEye(eyeKey) {
@@ -221,12 +261,27 @@ async function analyzeEyeNow(eyeKey) {
   }
 }
 
+function buildChatHistoryPayload() {
+  return messages.value
+    .filter((m) => m.id !== "welcome-p" && !m.streaming && (m.text || "").trim())
+    .slice(-8)
+    .map((m) => ({
+      role: m.who === "user" ? "user" : "assistant",
+      content: String(m.text || "").trim().slice(0, 1000),
+    }));
+}
+
 async function sendChat(payload) {
   const text = (payload.query || "").trim();
   if (!text || sending.value) return;
   if (payload.switchToChat) {
     activeTab.value = "chat";
   }
+  const effectiveAction = payload.action || chatMode.value || "auto";
+  if (effectiveAction === "symptom" || effectiveAction === "education") {
+    chatMode.value = effectiveAction;
+  }
+  const historyPayload = buildChatHistoryPayload();
 
   messages.value.push({
     id: `u-${Date.now()}-${Math.random()}`,
@@ -239,12 +294,14 @@ async function sendChat(payload) {
     who: "agent",
     text: "",
     streaming: true,
-    liveStep: { step: 1, total: 4, label: "正在连接您的眼健康档案..." },
+    liveStep: { step: 1, total: 5, label: "正在连接您的眼健康档案..." },
     liveSteps: [{ step: 1, agent: "H1 · 档案调度", label: "正在连接您的眼健康档案..." }],
     reportUrl: "",
     agent_trace: [],
     citations: [],
     media_cards: [],
+    inquiry_card: null,
+    inquiry_submitted: false,
     urgent_detected: false,
     llm_status: "not_needed",
   });
@@ -261,9 +318,10 @@ async function sendChat(payload) {
         backend: activeBackend,
         session_id: appState.sessionIds[`patient_${activeBackend}`],
         phone: appState.patientPhone,
-        action: payload.action || "auto",
+        action: effectiveAction,
         eye: payload.eye || "auto",
         query: text,
+        history: historyPayload,
       },
       {
         onTrace: (st) => {
@@ -288,6 +346,10 @@ async function sendChat(payload) {
           item.agent_trace = data?.agent_trace || [];
           item.citations = data?.citations || [];
           item.media_cards = data?.media_cards || [];
+          item.inquiry_card =
+            data?.inquiry_card ||
+            (data?.media_cards || []).find((c) => c?.type === "inquiry_card") ||
+            null;
           item.urgent_detected = Boolean(data?.urgent_detected);
           item.llm_status = data?.llm_status || "not_needed";
 
@@ -326,20 +388,31 @@ function submitComposer() {
   const text = chatInput.value.trim();
   if (!text || sending.value) return;
   chatInput.value = "";
-  sendChat({ query: text, action: "auto", eye: "auto" });
+  sendChat({ query: text, action: chatMode.value || "auto", eye: "auto" });
+}
+
+function submitInquiryAnswers(msg, formattedText) {
+  if (sending.value || msg.inquiry_submitted) return;
+  msg.inquiry_submitted = true;
+  sendChat({ query: formattedText, action: "symptom", eye: "auto" });
 }
 
 watch(() => messages.value.length, () => nextTick(scrollChatSmoothly));
 onMounted(async () => {
   await loadPatientData({ initial: true });
   const initialQ = typeof route.query.q === "string" ? route.query.q.trim() : "";
+  const initialAction =
+    typeof route.query.action === "string" && ["auto", "symptom", "education", "report_or_diagnose"].includes(route.query.action)
+      ? route.query.action
+      : "auto";
   if (initialQ) {
     activeTab.value = "chat";
+    if (initialAction !== "auto") chatMode.value = initialAction;
     chatInput.value = initialQ;
     router.replace({ path: "/patient" });
     if (patient.value) {
       chatInput.value = "";
-      sendChat({ query: initialQ, action: "auto", eye: "auto", switchToChat: true });
+      sendChat({ query: initialQ, action: initialAction, eye: "auto", switchToChat: true });
     }
   }
 });
@@ -674,6 +747,54 @@ onMounted(async () => {
                 </div>
               </section>
 
+              <!-- Smart Inquiry & Medical Science Quick Hub -->
+              <section class="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div class="m3-surface flex flex-col justify-between rounded-card border-apricot-200/80 bg-apricot-tint/35 p-5">
+                  <div>
+                    <h2 class="text-title-sm font-semibold text-ink-main">智能问诊</h2>
+                    <p class="mt-2 text-body-sm leading-relaxed text-ink-muted">
+                      眼睛发糊、干涩发痒、眼前黑影或看直线发弯，都可以直接告诉我，帮您理清挂号科室和检查方向。
+                    </p>
+                  </div>
+                  <div class="mt-4 flex flex-wrap gap-2">
+                    <AppButton variant="primary" size="sm" @click="openCompanionMode('symptom')">
+                      <MessageCircleHeart class="h-4 w-4" />
+                      <span>开始智能问诊</span>
+                    </AppButton>
+                    <AppButton
+                      variant="secondary"
+                      size="sm"
+                      @click="sendChat({ ...inquiryQuickPrompts[0], switchToChat: true })"
+                    >
+                      <span>眼睛发糊问诊</span>
+                    </AppButton>
+                  </div>
+                </div>
+
+                <div class="m3-surface flex flex-col justify-between rounded-card border-sage-200/80 bg-sage-tint/40 p-5">
+                  <div>
+                    <h2 class="text-title-sm font-semibold text-ink-main">医学科普</h2>
+                    <p class="mt-2 text-body-sm leading-relaxed text-ink-muted">
+                      看懂体检单上的常见名词，了解青光眼、白内障、干眼症与日常护眼常识。
+                    </p>
+                  </div>
+                  <div class="mt-4 flex flex-wrap gap-2">
+                    <AppButton variant="secondary" size="sm" @click="openCompanionMode('education')">
+                      <Sparkles class="h-4 w-4 text-sage-700" />
+                      <span>问医学科普</span>
+                    </AppButton>
+                    <AppButton
+                      variant="ghost"
+                      size="sm"
+                      @click="router.push({ path: '/knowledge', query: { role: 'patient', mode: 'education' } })"
+                    >
+                      <span>进入知识库</span>
+                      <ArrowRight class="h-3.5 w-3.5" />
+                    </AppButton>
+                  </div>
+                </div>
+              </section>
+
               <!-- Unified Care Guidance & Emergency Signals Card (Clean architectural split, no AI left-border pink box) -->
               <section class="m3-surface grid grid-cols-1 divide-y divide-line-subtle rounded-card md:grid-cols-2 md:divide-x md:divide-y-0">
                 <div class="p-6">
@@ -773,17 +894,49 @@ onMounted(async () => {
                 </div>
 
                 <div class="border-t border-line-subtle pt-5">
-                  <h2 class="text-caption font-semibold text-ink-subtle">直接追问</h2>
-                  <div class="mt-2.5 flex flex-col gap-1">
+                  <h2 class="text-caption font-semibold text-apricot-700">智能问诊（症状咨询）</h2>
+                  <div class="mt-2 flex flex-col gap-1">
                     <button
-                      v-for="item in quickPrompts"
+                      v-for="item in inquiryQuickPrompts"
                       :key="item.label"
                       type="button"
                       :disabled="sending"
-                      class="group flex items-center justify-between gap-2 rounded-block px-2.5 py-2 text-left text-label text-ink-muted transition-colors hover:bg-oat-surface hover:text-ink-main disabled:opacity-45"
+                      class="group flex items-center justify-between gap-2 rounded-block px-2.5 py-1.5 text-left text-label text-ink-muted transition-colors hover:bg-oat-surface hover:text-ink-main disabled:opacity-45"
                       @click="sendChat(item)"
                     >
                       <span class="truncate">{{ item.label }}</span>
+                      <ArrowRight class="h-3.5 w-3.5 shrink-0 text-ink-subtle opacity-0 transition-opacity group-hover:opacity-100" />
+                    </button>
+                  </div>
+                </div>
+
+                <div class="border-t border-line-subtle pt-5">
+                  <h2 class="text-caption font-semibold text-sage-700">医学科普（日常护眼）</h2>
+                  <div class="mt-2 flex flex-col gap-1">
+                    <button
+                      v-for="item in scienceQuickPrompts"
+                      :key="item.label"
+                      type="button"
+                      :disabled="sending"
+                      class="group flex items-center justify-between gap-2 rounded-block px-2.5 py-1.5 text-left text-label text-ink-muted transition-colors hover:bg-oat-surface hover:text-ink-main disabled:opacity-45"
+                      @click="sendChat(item)"
+                    >
+                      <span class="truncate">{{ item.label }}</span>
+                      <ArrowRight class="h-3.5 w-3.5 shrink-0 text-ink-subtle opacity-0 transition-opacity group-hover:opacity-100" />
+                    </button>
+                  </div>
+                </div>
+
+                <div class="border-t border-line-subtle pt-5">
+                  <h2 class="text-caption font-semibold text-ink-subtle">检查报告</h2>
+                  <div class="mt-2 flex flex-col gap-1">
+                    <button
+                      type="button"
+                      :disabled="sending"
+                      class="group flex items-center justify-between gap-2 rounded-block px-2.5 py-1.5 text-left text-label text-ink-muted transition-colors hover:bg-oat-surface hover:text-ink-main disabled:opacity-45"
+                      @click="sendChat({ action: 'report_or_diagnose', eye: 'left', query: '能帮我解读一下我左眼的最新检查结果吗？' })"
+                    >
+                      <span class="truncate">解读左眼最新检查</span>
                       <ArrowRight class="h-3.5 w-3.5 shrink-0 text-ink-subtle opacity-0 transition-opacity group-hover:opacity-100" />
                     </button>
                   </div>
@@ -834,6 +987,7 @@ onMounted(async () => {
                         :has-text="false"
                         :live-step="msg.liveStep"
                         :live-steps="msg.liveSteps"
+                        role="patient"
                       />
 
                       <div
@@ -843,9 +997,18 @@ onMounted(async () => {
                         v-html="renderSafeMarkdown(msg.text)"
                       />
 
+                      <InquiryCard
+                        v-if="!msg.streaming && msg.inquiry_card"
+                        :card="msg.inquiry_card"
+                        :disabled="sending"
+                        :submitted="Boolean(msg.inquiry_submitted)"
+                        @submit="(text) => submitInquiryAnswers(msg, text)"
+                      />
+
                       <RichMediaCards
                         v-if="!msg.streaming && msg.media_cards?.length"
                         :cards="msg.media_cards"
+                        role="patient"
                       />
 
                       <div
@@ -871,10 +1034,42 @@ onMounted(async () => {
                         :live-steps="msg.liveSteps"
                         :agent-trace="msg.agent_trace"
                         :citations="msg.citations"
+                        role="patient"
                       />
                     </article>
                   </div>
                 </div>
+              </div>
+
+              <div class="mx-auto flex w-full max-w-[720px] flex-wrap items-center justify-between gap-2 px-5 pt-2 sm:px-8">
+                <div role="radiogroup" aria-label="对话场景模式" class="flex flex-wrap items-center gap-1.5">
+                  <button
+                    v-for="mode in chatModeOptions"
+                    :key="mode.value"
+                    type="button"
+                    :disabled="sending"
+                    class="m3-pressable rounded-chip px-2.5 py-1 text-caption font-medium transition-colors"
+                    :class="
+                      chatMode === mode.value
+                        ? mode.value === 'symptom'
+                          ? 'bg-apricot-tint font-semibold text-apricot-700'
+                          : 'bg-sage-soft font-semibold text-sage-800'
+                        : 'bg-oat-low text-ink-muted hover:bg-oat-surface hover:text-ink-main'
+                    "
+                    @click="chatMode = mode.value"
+                  >
+                    {{ mode.label }}
+                  </button>
+                </div>
+                <button
+                  v-if="messages.length > 1"
+                  type="button"
+                  :disabled="sending"
+                  class="text-caption font-medium text-ink-subtle transition-colors hover:text-ink-main disabled:opacity-40"
+                  @click="resetChatConversation"
+                >
+                  开始新对话
+                </button>
               </div>
 
               <ChatComposer
@@ -883,7 +1078,7 @@ onMounted(async () => {
                 :disabled="sending"
                 :quick-prompts="messages.length <= 2 ? quickPrompts : []"
                 frameless
-                placeholder="输入眼部感受、报告疑问或护眼问题..."
+                :placeholder="activeChatPlaceholder"
                 @submit="submitComposer"
                 @pick-prompt="sendChat"
               />

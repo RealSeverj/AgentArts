@@ -1,6 +1,7 @@
 """Local-to-cloud sanitized context builder and response merger for AgentArts."""
 from __future__ import annotations
 
+import re
 from threading import BoundedSemaphore
 from typing import Any
 
@@ -11,10 +12,23 @@ from backend.hospital_system import (
     PHONE_RE,
     HospitalSystemStore,
     PortalChatRequest,
+    _friendly_labels,
     extract_eye,
     extract_phone,
 )
 from backend.patient_graph import PatientInferenceBusy
+
+
+_URL_OR_PATH_RE = re.compile(
+    r"https?://\S+|/v1/his/\S+|[A-Za-z]:\\[^\s]+|/(?:Users|home|tmp|var)/[^\s]+",
+    re.IGNORECASE,
+)
+
+_INQUIRY_CUE_KEYWORDS = (
+    "已补充问诊信息", "勾选下面", "单眼还是双眼", "哪只眼", "左眼还是右眼", "持续", "多久", "几天", "几周",
+    "伴随", "有没有", "追问", "黑影", "闪光", "模糊", "发弯", "眼干", "干涩",
+    "眼痛", "眼胀", "红血丝", "流泪", "异物感", "虹视", "看不清", "视力下降",
+)
 
 
 def sanitize_query_for_cloud(
@@ -24,8 +38,9 @@ def sanitize_query_for_cloud(
     phone: str | None = None,
     role: str = "patient",
 ) -> str:
-    """Strip personal identifiers (phone numbers, patient names) before sending text to cloud."""
+    """Strip personal identifiers (phone numbers, patient names, local paths/URLs) before sending text to cloud."""
     text = PHONE_RE.sub("", query or "")
+    text = _URL_OR_PATH_RE.sub("", text)
     if phone:
         text = text.replace(phone, "")
     if patient_name and patient_name.strip():
@@ -37,12 +52,64 @@ def sanitize_query_for_cloud(
     return "查询患者脱敏档案与影像状态" if role == "doctor" else "查看个人脱敏档案与检查状态"
 
 
+def sanitize_history_for_cloud(
+    history: list[Any] | None,
+    *,
+    patient_name: str | None = None,
+    phone: str | None = None,
+    role: str = "patient",
+    max_turns: int = 8,
+) -> list[dict[str, str]]:
+    """Return a PII-stripped, bounded list of recent conversation turns."""
+    if not history:
+        return []
+    cleaned: list[dict[str, str]] = []
+    for item in history[-max_turns:]:
+        if isinstance(item, dict):
+            turn_role = str(item.get("role") or "").strip().lower()
+            raw_content = str(item.get("content") or "").strip()
+        else:
+            turn_role = str(getattr(item, "role", "") or "").strip().lower()
+            raw_content = str(getattr(item, "content", "") or "").strip()
+        if turn_role not in {"user", "assistant"} or not raw_content:
+            continue
+        text = PHONE_RE.sub("", raw_content)
+        text = _URL_OR_PATH_RE.sub("", text)
+        if phone:
+            text = text.replace(phone, "")
+        if patient_name and patient_name.strip():
+            replacement = "该患者" if role == "doctor" else ""
+            text = text.replace(patient_name.strip(), replacement)
+        text = " ".join(text.split()).strip()
+        if not text:
+            continue
+        cleaned.append({"role": turn_role, "content": text[:420]})
+    return cleaned
+
+
+def _is_active_symptom_inquiry(history: list[Any] | None) -> bool:
+    """Detect whether recent patient turns are in the middle of a multi-turn symptom inquiry."""
+    if not history:
+        return False
+    recent_texts: list[str] = []
+    for item in history[-4:]:
+        content = item.get("content") if isinstance(item, dict) else getattr(item, "content", "")
+        if content:
+            recent_texts.append(str(content))
+    joined = " ".join(recent_texts).lower()
+    return any(kw in joined for kw in _INQUIRY_CUE_KEYWORDS)
+
+
 def _needs_report_analysis(req: PortalChatRequest) -> bool:
     q = (req.query or "").strip().lower()
     if req.role == "doctor":
         if req.action == "report_or_diagnose":
             return True
-        if req.action == "bind":
+        if req.action in {"bind", "education", "symptom"}:
+            return False
+        if any(k in q for k in ("指南", "共识", "鉴别", "4-2-1", "beckman", "meta-pm", "osdi", "fbut", "定义", "标准", "原则", "路径")) and not any(
+            k in q for k in ("当前患者", "该患者", "病人", "新片", "辅助诊断", "左眼", "右眼")
+        ):
             return False
         return any(k in q for k in ("分析", "诊断", "判读", "新片", "辅助", "左眼", "右眼", "报告", "结果", "对比"))
 
@@ -52,9 +119,26 @@ def _needs_report_analysis(req: PortalChatRequest) -> bool:
         return True
     if req.action in {"bind", "symptom", "education"}:
         return False
-    if any(k in q for k in ("青光眼", "白内障", "飞蚊", "注意什么", "科普", "怎么发生", "豹纹", "玻璃膜疣", "激光瘢痕")):
+    explicit_report_cues = ("报告", "新照片", "眼底照", "检查结果", "解读", "复查记录", "帮我看左眼", "帮我看右眼")
+    if _is_active_symptom_inquiry(req.history) and not any(k in q for k in explicit_report_cues):
         return False
-    if any(k in q for k in ("今早", "突然", "黑影", "闪光", "模糊", "疼", "痛", "遮挡", "怎么回事", "咋回事")):
+    if any(
+        k in q
+        for k in (
+            "青光眼", "白内障", "飞蚊", "注意什么", "科普", "怎么发生", "豹纹",
+            "玻璃膜疣", "激光瘢痕", "干眼", "散瞳", "高度近视", "黄斑", "眼药水",
+            "高血压", "方格表", "阿姆斯勒", "护眼", "什么意思", "能治好吗",
+        )
+    ):
+        return False
+    if any(
+        k in q
+        for k in (
+            "今早", "突然", "黑影", "闪光", "模糊", "看不清", "视力下降", "发糊", "雾蒙蒙",
+            "疼", "痛", "眼胀", "遮挡", "发弯", "变形", "眼干", "干涩", "眼痒", "红血丝",
+            "眼红", "流泪", "异物感", "虹视", "畏光", "怎么回事", "咋回事", "问诊", "挂什么科",
+        )
+    ):
         return False
     return any(k in q for k in ("报告", "情况", "左眼", "右眼", "解读", "结果", "检查", "新照片", "对比"))
 
@@ -75,6 +159,12 @@ def build_sanitized_context(
         hospital.set_active_phone(channel, phone)
 
     custom_kb = hospital.list_custom_knowledge()
+    sanitized_history = sanitize_history_for_cloud(
+        req.history,
+        patient_name=(overview["patient"].get("name") if overview else None),
+        phone=phone,
+        role=req.role,
+    )
     if overview is None:
         unbound_ctx: dict[str, Any] = {
             "bound": False,
@@ -84,6 +174,8 @@ def build_sanitized_context(
             "history_summaries": [],
             "active_report": None,
         }
+        if sanitized_history:
+            unbound_ctx["conversation_history"] = sanitized_history
         if custom_kb:
             unbound_ctx["custom_knowledge"] = custom_kb
         return (
@@ -94,6 +186,7 @@ def build_sanitized_context(
                 "patient_name": None,
                 "overview": None,
                 "eye": None,
+                "has_history": bool(sanitized_history),
             },
         )
 
@@ -105,6 +198,13 @@ def build_sanitized_context(
         "eye_history": patient.get("eye_history") or "",
     }
 
+    _PATIENT_DR_STAGE = {
+        0: "未见明显糖尿病相关眼底变化",
+        1: "轻度糖尿病相关眼底变化",
+        2: "中度糖尿病相关眼底变化",
+        3: "较明显糖尿病相关眼底变化",
+        4: "显著糖尿病相关眼底变化",
+    }
     eye_summaries: list[str] = []
     seen_eyes: set[str] = set()
     for r in overview.get("reports") or []:
@@ -116,10 +216,18 @@ def build_sanitized_context(
             continue
         _, reached, dr_grade = _extract_predictions(rep["screening"])
         eye_cn = EYE_CN.get(r["eye"], r["eye"])
-        eye_summaries.append(
-            f"{eye_cn}最近记录({rep['analyzed_utc'][:10]})：糖网{dr_grade if dr_grade is not None else '--'}级，"
-            f"关注项:{'、'.join(sorted(reached)) if reached else '未见明显异常'}"
-        )
+        if req.role == "patient":
+            stage_txt = _PATIENT_DR_STAGE.get(dr_grade, "待医生进一步核对") if dr_grade is not None else "待核对"
+            friendly_items = _friendly_labels(sorted(c for c in reached if c != "ABNORMAL"))
+            focus_txt = "、".join(friendly_items) if friendly_items else "其余项目较为平稳"
+            eye_summaries.append(
+                f"{eye_cn}最近检查({rep['analyzed_utc'][:10]})：{stage_txt}，主要关注{focus_txt}"
+            )
+        else:
+            eye_summaries.append(
+                f"{eye_cn}最近记录({rep['analyzed_utc'][:10]})：糖网{dr_grade if dr_grade is not None else '--'}级，"
+                f"关注项:{'、'.join(sorted(reached)) if reached else '未见明显异常'}"
+            )
 
     active_report_ctx: dict[str, Any] | None = None
     local_meta: dict[str, Any] = {
@@ -135,6 +243,7 @@ def build_sanitized_context(
         "clinical_level": None,
         "clinical_decision": None,
         "comparison": None,
+        "has_history": bool(sanitized_history),
     }
 
     if _needs_report_analysis(req):
@@ -219,6 +328,8 @@ def build_sanitized_context(
         "history_summaries": eye_summaries,
         "active_report": active_report_ctx,
     }
+    if sanitized_history:
+        cloud_context["conversation_history"] = sanitized_history
     if custom_kb:
         cloud_context["custom_knowledge"] = custom_kb
     return cloud_context, local_meta
@@ -239,9 +350,9 @@ def merge_bridge_response(
 
     if local_meta.get("bound") and patient_name:
         if role == "doctor":
-            if patient_name not in reply:
+            if patient_name not in reply and agent_res.get("intent") in {"overview_bind", "report_analysis"}:
                 reply = f"会诊患者：**{patient_name}**（{phone or '--'}）\n{reply}"
-        elif patient_name not in reply and not reply.startswith(f"{patient_name}"):
+        elif not local_meta.get("has_history") and patient_name not in reply and not reply.startswith(f"{patient_name}"):
             reply = f"{patient_name}您好，{reply}"
 
     if role == "patient" and local_meta.get("patient_report_url"):
@@ -276,6 +387,8 @@ def merge_bridge_response(
         "agent_trace": agent_res.get("agent_trace") or [],
         "citations": agent_res.get("citations") or [],
         "media_cards": agent_res.get("media_cards") or [],
+        "inquiry_card": agent_res.get("inquiry_card"),
+        "needs_followup": bool(agent_res.get("needs_followup")),
         "urgent_detected": bool(agent_res.get("urgent_detected")),
         "urgent_hits": agent_res.get("urgent_hits") or [],
         "symptom_context": agent_res.get("symptom_context"),

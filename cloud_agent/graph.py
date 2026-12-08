@@ -54,21 +54,256 @@ class ClinicalAgentState(TypedDict, total=False):
 _EDU_KEYWORDS = (
     "青光眼", "白内障", "飞蚊", "注意什么", "科普", "怎么发生", "豹纹",
     "玻璃膜疣", "激光瘢痕", "黄斑", "中浆", "糖网是什么", "什么意思",
-    "护眼", "饮食", "体检单", "指南", "标准", "定义", "区别", "边界",
-    "标签", "tsln", "dn", "amd", "rvo", "ode", "odp", "csr", "ls",
+    "护眼", "饮食", "体检单", "指南", "共识", "标准", "定义", "区别", "边界", "鉴别",
+    "标签", "干眼", "视疲劳", "散瞳", "高度近视", "眼药水", "高血压",
+    "阿姆斯勒", "方格表", "眼压", "能治好吗", "怎么防", "怎么护眼", "检查路径",
+    "4-2-1", "dme", "pcv", "beckman", "meta-pm", "osdi", "fbut", "mgd",
+    "octa", "ffa", "rnfl", "isnt", "poag", "pacg",
+    "tsln", "dn", "amd", "rvo", "ode", "odp", "csr", "ls",
+)
+_PURE_EDU_CUES = (
+    "什么意思", "怎么发生", "是怎么回事", "科普", "能治好吗", "要注意什么",
+    "怎么预防", "怎么防", "怎么护眼", "体检报告写了", "体检单", "饮食",
+)
+_PERSONAL_SYMPTOM_CUES = (
+    "我最近", "这几天", "最近几天", "今天", "今早", "昨晚", "突然",
+    "一直", "总是", "老是", "感觉", "觉得", "不舒服", "怎么办", "挂什么科",
+    "要去医院吗", "需要去医院吗", "问诊",
 )
 _SYMPTOM_KEYWORDS = (
-    "今早", "突然", "黑影", "闪光", "模糊", "疼", "痛", "遮挡",
-    "发弯", "变形", "重影", "眼干", "红血丝", "不舒服", "怎么回事", "咋回事",
+    "今早", "突然", "黑影", "闪光", "模糊", "看不清", "视力下降", "发糊", "雾蒙蒙",
+    "疼", "痛", "眼胀", "眼睛胀", "遮挡", "发弯", "变形", "重影", "暗点", "发暗",
+    "眼干", "干涩", "眼痒", "发痒", "红血丝", "眼红", "流泪", "迎风流泪",
+    "畏光", "怕光", "异物感", "虹视", "彩虹", "隐形眼镜", "不舒服", "怎么回事", "咋回事", "问诊",
 )
 _REPORT_KEYWORDS = (
     "报告", "情况", "左眼", "右眼", "解读", "结果", "检查", "新照片",
     "分析", "诊断", "判读", "新片", "辅助", "对比", "复查记录",
 )
+_EXPLICIT_REPORT_CUES = (
+    "报告", "新照片", "眼底照", "检查结果", "解读", "复查记录", "帮我看左眼", "帮我看右眼",
+)
+_INQUIRY_HISTORY_CUES = (
+    "已补充问诊信息", "勾选下面", "单眼还是双眼", "哪只眼", "左眼还是右眼", "持续", "多久", "几天", "几周",
+    "伴随", "追问", "黑影", "闪光", "模糊", "发弯", "眼干", "干涩",
+    "眼痛", "眼胀", "红血丝", "流泪", "异物感", "虹视", "看不清", "视力下降",
+)
+
+
+def _needs_patient_inquiry_form(query: str, history: list[dict[str, Any]] | None = None) -> bool:
+    """Return True when a non-urgent patient symptom turn should first collect structured choices."""
+    q = (query or "").strip()
+    if not q or "已补充问诊信息" in q:
+        return False
+    prior_user = [t for t in (history or []) if isinstance(t, dict) and t.get("role") == "user"]
+    prior_assistant = [t for t in (history or []) if isinstance(t, dict) and t.get("role") == "assistant"]
+    if prior_user and prior_assistant:
+        return False
+
+    has_eye = any(k in q for k in ("左眼", "右眼", "双眼", "两只眼", "单眼", "一只眼"))
+    has_duration = any(k in q for k in ("几天", "天了", "周了", "月了", "年了", "小时", "昨天", "前天", "一周", "两周", "半个月", "一个月"))
+    has_detail = any(k in q for k in ("糖尿病", "高血压", "高度近视", "激素", "熬夜", "隐形眼镜", "伴随", "没有其他", "不痛不红"))
+    if has_eye and has_duration and has_detail:
+        return False
+    return True
+
+
+def build_patient_inquiry_card(query: str, *, history: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Build a tailored plain-Chinese interactive questionnaire card before giving the final answer."""
+    prior_texts = [
+        str(t.get("content") or "")
+        for t in (history or [])
+        if isinstance(t, dict) and t.get("role") == "user"
+    ]
+    blob = " ".join([*prior_texts[-2:], query or ""]).lower()
+
+    if any(k in blob for k in ("发弯", "变形", "扭曲", "暗点", "发暗", "黄斑")):
+        topic = "distortion"
+        questions = [
+            {
+                "id": "q_eye",
+                "label": "受累眼别",
+                "question": "您现在是哪只眼睛看门框或直线发弯、中间发暗？",
+                "multi": False,
+                "options": ["左眼", "右眼", "两只眼都有", "还没分别遮眼对比过"],
+            },
+            {
+                "id": "q_duration",
+                "label": "持续时间",
+                "question": "这种感觉大概持续多久了？",
+                "multi": False,
+                "options": ["这两天才发现", "一两周左右", "一个月以上", "感觉越来越明显"],
+            },
+            {
+                "id": "q_factors",
+                "label": "近期情况",
+                "question": "最近有没有下面这些情况？",
+                "multi": True,
+                "options": [
+                    "经常熬夜或精神压力大",
+                    "近期用过含激素的药、喷雾或药膏",
+                    "有糖尿病、高血压或高度近视",
+                    "伴随突然出现大量黑影、闪光或视力骤降",
+                    "以上都没有",
+                ],
+            },
+        ]
+    elif any(k in blob for k in ("干涩", "眼干", "眼痒", "发痒", "红血丝", "眼红", "流泪", "异物感", "视疲劳")):
+        topic = "dry_red"
+        questions = [
+            {
+                "id": "q_feel",
+                "label": "主要感受",
+                "question": "眼睛目前最明显的不舒服是哪种？",
+                "multi": False,
+                "options": [
+                    "干涩发酸、容易疲劳",
+                    "发痒、总想揉眼睛",
+                    "红血丝多、迎风流泪",
+                    "明显刺痛、怕光或有很多黄白色眼屎",
+                ],
+            },
+            {
+                "id": "q_duration",
+                "label": "持续时间",
+                "question": "这种情况大概持续多久了？",
+                "multi": False,
+                "options": ["这两天刚出现", "一两周了", "断断续续好几个月了"],
+            },
+            {
+                "id": "q_factors",
+                "label": "用眼与伴随",
+                "question": "平时有没有下面这些情况？",
+                "multi": True,
+                "options": [
+                    "每天看电脑或手机超过六小时",
+                    "平时有戴隐形眼镜或美瞳",
+                    "伴随看东西明显模糊或剧烈眼痛",
+                    "以上都没有",
+                ],
+            },
+        ]
+    elif any(k in blob for k in ("眼胀", "眼痛", "眼睛胀", "虹视", "彩虹", "眼压")):
+        topic = "eye_pain"
+        questions = [
+            {
+                "id": "q_severity",
+                "label": "胀痛程度",
+                "question": "眼胀或眼痛的感觉大概有多明显？",
+                "multi": False,
+                "options": [
+                    "轻微发酸发胀，闭眼休息一会儿会好些",
+                    "反复发胀，尤其在晚上或关灯看手机后",
+                    "剧烈眼痛，还连带着半边头痛或恶心想吐",
+                ],
+            },
+            {
+                "id": "q_duration",
+                "label": "眼别与时长",
+                "question": "是哪只眼不舒服，大概持续多久了？",
+                "multi": False,
+                "options": ["单眼，刚出现一两天", "双眼，偶尔断断续续", "持续好几天一直没缓解"],
+            },
+            {
+                "id": "q_factors",
+                "label": "伴随与背景",
+                "question": "有没有伴随下面这些情况？",
+                "multi": True,
+                "options": [
+                    "晚上看灯泡周围有一圈彩虹光晕",
+                    "看东西突然变糊、像起雾一样",
+                    "年龄超过四十岁或家里有人得过青光眼",
+                    "以上都没有",
+                ],
+            },
+        ]
+    else:
+        topic = "blurred"
+        questions = [
+            {
+                "id": "q_onset",
+                "label": "起病快慢",
+                "question": "这种看不清大概是怎么出现的？",
+                "multi": False,
+                "options": [
+                    "这几天突然明显看不清",
+                    "几周或几个月以来慢慢感觉雾蒙蒙的",
+                    "时好时坏，用眼久了更模糊",
+                ],
+            },
+            {
+                "id": "q_eye",
+                "label": "受累眼别",
+                "question": "方便轮流遮住一只眼对比一下，是哪只眼模糊？",
+                "multi": False,
+                "options": ["左眼", "右眼", "两只眼都模糊", "暂时没对比过"],
+            },
+            {
+                "id": "q_factors",
+                "label": "伴随与病史",
+                "question": "有没有下面这些伴随表现或基础情况？",
+                "multi": True,
+                "options": [
+                    "看门框或直线发弯、中间发暗",
+                    "突然出现大量黑影、闪光感或视力骤降",
+                    "眼睛发红、发胀或明显疼痛",
+                    "有糖尿病、高血压或高度近视",
+                    "以上都没有",
+                ],
+            },
+        ]
+
+    return {
+        "type": "inquiry_card",
+        "id": f"inquiry-{topic}",
+        "topic": topic,
+        "title": "请先勾选下面几个小问题",
+        "subtitle": "选完提交后，我会结合您的全部情况一次性为您做全面解答",
+        "questions": questions,
+        "allow_extra_note": True,
+    }
 
 
 def _trace_step(agent: str, summary: str, *, status: str = "done") -> dict[str, str]:
     return {"agent": agent, "status": status, "summary": summary}
+
+
+def _is_ongoing_inquiry(context: dict[str, Any] | None) -> bool:
+    history = (context or {}).get("conversation_history") or []
+    if not history:
+        return False
+    recent = " ".join(str(turn.get("content") or "") for turn in history[-4:] if isinstance(turn, dict)).lower()
+    return any(cue in recent for cue in _INQUIRY_HISTORY_CUES)
+
+
+def _build_retrieval_query(query: str, context: dict[str, Any] | None, intent: str) -> str:
+    """Combine current query with recent user turns during multi-turn inquiry or follow-up Q&A."""
+    clean = (query or "").strip()
+    history = (context or {}).get("conversation_history") or []
+    if not history or intent not in {"symptom_care", "knowledge_education"}:
+        return clean
+    prior_user = [
+        str(turn.get("content") or "").strip()
+        for turn in history[-6:]
+        if isinstance(turn, dict) and turn.get("role") == "user" and str(turn.get("content") or "").strip()
+    ]
+    if not prior_user:
+        return clean
+    return " ".join([*prior_user[-2:], clean]).strip()
+
+
+def _format_citations(entries: list[dict[str, Any]]) -> list[dict[str, str]]:
+    return [
+        {
+            "code": str(item.get("code") or ""),
+            "title": str(item.get("title") or ""),
+            "doc": str(item.get("doc") or ""),
+            "audience": str(item.get("audience") or ""),
+            "knowledge_type": str(item.get("knowledge_type") or ""),
+            "authority": str(item.get("authority") or ""),
+        }
+        for item in entries
+    ]
 
 
 def _classify_intent(
@@ -93,6 +328,9 @@ def _classify_intent(
         return "knowledge_education"
 
     if role == "doctor":
+        doc_patient_cues = ("当前患者", "该患者", "病人", "新片", "辅助诊断", "左眼", "右眼", "对比", "复核要点")
+        if any(k in q_lower for k in _EDU_KEYWORDS) and not any(k in q_lower for k in doc_patient_cues):
+            return "knowledge_education"
         if any(k in q_lower for k in ("分析", "诊断", "判读", "新片", "辅助", "左眼", "右眼", "报告", "对比")):
             return "report_analysis"
         if any(k in q_lower for k in _EDU_KEYWORDS):
@@ -101,6 +339,15 @@ def _classify_intent(
             return "report_analysis"
         return "overview_bind"
 
+    # Patient multi-turn smart inquiry continuity
+    if _is_ongoing_inquiry(context):
+        if not any(k in q_lower for k in _EXPLICIT_REPORT_CUES) and not any(k in q_lower for k in _PURE_EDU_CUES):
+            return "symptom_care"
+
+    if any(k in q_lower for k in _PURE_EDU_CUES):
+        return "knowledge_education"
+    if any(k in q_lower for k in _PERSONAL_SYMPTOM_CUES) and any(k in q_lower for k in _SYMPTOM_KEYWORDS):
+        return "symptom_care"
     if any(k in q_lower for k in _EDU_KEYWORDS):
         return "knowledge_education"
     if any(k in q_lower for k in _SYMPTOM_KEYWORDS):
@@ -164,8 +411,8 @@ def _build_bridged_patient_report_reply(active: dict[str, Any]) -> str:
     elif level == "L3":
         clause = _concern_clause(extra_dr="糖尿病相关的眼底变化线索" if dr_grade == 2 else None)
         body = (
-            f"这次帮您看了{eye_cn}，系统发现了一些值得请眼科大夫仔细看一看的线索{clause}。"
-            f"先不用过度紧张，AI 筛查不能代替医生面诊，建议您安排 **{plan}**，就诊时顺手带上这份解读单方便医生参考。"
+            f"这次帮您看了{eye_cn}，发现了一些值得请眼科大夫仔细看一看的线索{clause}。"
+            f"先不用过度紧张，眼底筛查不能代替医生面诊，建议您安排 **{plan}**，就诊时顺手带上这份解读单方便医生参考。"
         )
     elif level == "L2":
         findings = _friendly_labels(sorted(c for c in reached if c != "ABNORMAL"))
@@ -239,28 +486,39 @@ def _build_bridged_doctor_report_reply(context: dict[str, Any], active: dict[str
     return "\n".join(lines)
 
 
-def _offline_education_reply(role: str, entries: list[dict[str, str]]) -> str:
+def _offline_education_reply(role: str, entries: list[dict[str, Any]]) -> str:
     if not entries:
         return (
-            "很高兴为您解答眼健康小常识！日常保护眼底微血管和视网膜最重要的是管住血压血糖波动、规律每年检查眼底，以及避免眼部外伤。"
+            "很高兴和您聊聊护眼小常识。平时保护眼睛最踏实的做法，是稳住血糖血压、少关灯看手机，每年抽空查一次眼底。如果您最近有什么具体眼部疑问，随时告诉我呀。"
             if role == "patient"
-            else "暂无命中特定知识库条目，请结合眼底原图、病史及专病指南进行临床复核。"
+            else "暂未命中特定权威指南条款，请结合眼底原图、病史及现行眼科专病诊疗指南进行临床复核（本系统不作最终确诊或处方决策）。"
         )
     if role == "doctor":
-        lines = ["以下为匹配的眼科知识库参考要点："]
+        lines = ["以下为匹配的眼科权威指南与临床共识要点："]
         for item in entries:
-            lines.append(f"- **[{item['code']}] {item['title']}**：{item['excerpt']}")
+            authority = f"（出处：{item['authority']}）" if item.get("authority") else ""
+            lines.append(f"- **[{item['code']}] {item['title']}**{authority}：{item['excerpt']}")
+        lines.append("\n临床边界：上述要点仅作循证参考与复核辅助，最终诊断与处置方案须由执业眼科医师结合完整检查综合确定。")
         return "\n".join(lines)
 
-    lines = ["为您整理了以下贴近日常的眼健康参考说明，希望可以帮您少一分担心："]
+    lines = ["别担心，我帮您用通俗的话梳理好了这几个重点，方便您心里有底："]
     for item in entries:
-        lines.append(f"- **{item['title']}**：{item['excerpt']}（参考 [{item['code']}]）")
-    lines.append("\n如果还想了解哪一项指标或平时生活中该注意什么，随时告诉我。")
+        lines.append(f"- **{item['title']}**：{item['excerpt']}")
+    lines.append("\n如果还想了解平时生活里怎么护眼，或者最近眼睛有什么具体不舒服，随时接着问我就好。")
     return "\n".join(lines)
 
 
-def _offline_symptom_reply(*, role: str, urgent_detected: bool, urgent_hits: list[str],
-                           profile: dict[str, Any], summaries: list[str]) -> str:
+def _offline_symptom_reply(
+    *,
+    role: str,
+    urgent_detected: bool,
+    urgent_hits: list[str],
+    profile: dict[str, Any],
+    summaries: list[str],
+    entries: list[dict[str, Any]] | None = None,
+    query: str = "",
+    history: list[dict[str, Any]] | None = None,
+) -> str:
     history_txt = profile.get("chronic_history") or ""
     baseline = "；".join(summaries) if summaries else ""
     context_clause = ""
@@ -272,25 +530,69 @@ def _offline_symptom_reply(*, role: str, urgent_detected: bool, urgent_hits: lis
         hit_txt = "、".join(urgent_hits) or "突发视觉异常"
         if role == "doctor":
             return (
-                f"已触发眼科急症警示信号（{hit_txt}）。{context_clause}"
-                "请优先安排散瞳眼底与玻璃体视网膜排查，排除视网膜裂孔、视网膜脱离或玻璃体积血。"
+                f"已触发眼科急症警示信号（{hit_txt}）[SRC_NEI_RD_URGENT]。{context_clause}"
+                "建议立即安排眼科急诊评估，优先完善散瞳眼底/超广角成像、眼压、裂隙灯及必要时眼部 B 超，排除视网膜裂孔、孔源性视网膜脱离、视网膜血管阻塞或急性闭角型青光眼。"
             )
         return (
-            f"听到您描述的「{hit_txt}」情况，这属于需要立刻重视的眼底警示信号。\n\n"
-            f"突然出现眼前明显黑影飘动、闪光感或像被黑幕遮挡一样，需要尽快排查玻璃体牵拉、视网膜裂孔或眼底出血。{context_clause}"
-            "今天请先不要做剧烈运动、不要用力低头或揉眼睛，尽快让家人陪您前往医院眼科急诊查一下散瞳眼底。"
+            f"听到您说有「{hit_txt}」的情况，我非常理解您现在肯定有点着急，这确实是需要立刻重视的眼底警示信号。\n\n"
+            f"突然出现眼前明显黑影飘动、闪光感、黑幕遮挡或视力突然下降，需要尽快排查眼底内部拉扯、破口、出血或眼压骤升。{context_clause}"
+            "今天请先安心静坐休息，不要剧烈运动、不要用力低头或揉眼睛，尽快让家人陪您前往医院**眼科急诊**查一下眼底，顺手带上以前的眼底报告和近期血糖血压记录。"
         )
 
     if role == "doctor":
+        ref_lines = []
+        for e in (entries or [])[:2]:
+            auth_txt = f"（{e['authority']}）" if e.get("authority") else ""
+            ref_lines.append(f"- **[{e['code']}] {e['title']}**{auth_txt}：{e['excerpt']}")
+        ref_block = ("\n" + "\n".join(ref_lines)) if ref_lines else ""
         return (
-            f"当前症状暂未命中急诊红线关键词。{context_clause}"
-            "建议结合患者主诉持续时间、视力变化及黄斑 OCT / 眼压检查进一步评估。"
+            f"当前主诉暂未命中急性视网膜脱离或急性闭角型青光眼红线关键词。{context_clause}"
+            "建议结合起病时长、单双眼累及情况、最佳矫正视力、裂隙灯、眼压及黄斑/视神经 OCT 规范鉴别评估。"
+            f"{ref_block}"
         )
-    return (
-        f"感谢您把眼睛的感受告诉我。{context_clause}"
-        "目前从描述里没有听到需要立刻急诊的典型危险信号，但如果持续出现视物模糊、看直线发弯或眼胀不适，"
-        "建议近期到医院眼科做一次眼底和黄斑 OCT 检查，心里更踏实。"
-    )
+
+    prior_user_turns = [t for t in (history or []) if isinstance(t, dict) and t.get("role") == "user"]
+    combined_q = " ".join([*(str(t.get("content") or "") for t in prior_user_turns[-3:]), query or ""]).lower()
+    primary_entry = next((e for e in (entries or []) if str(e.get("code") or "").startswith("SRC_INQ_")), None)
+
+    has_eye = any(k in combined_q for k in ("左眼", "右眼", "双眼", "两只眼", "单眼", "一只眼"))
+    has_duration = any(k in combined_q for k in ("天", "周", "月", "年", "小时", "刚", "今早", "今天", "昨天", "一直", "很久"))
+    is_followup = len(prior_user_turns) >= 1 and (has_eye or has_duration)
+
+    if any(k in combined_q for k in ("发弯", "变形", "扭曲", "暗点", "发暗", "黄斑")):
+        dept = "眼底病专科"
+        exams = "黄斑断层扫描和眼底照相"
+        window = "建议 1 周内安排面诊（若突然加重则立即就诊）"
+        possible_causes = "看直线发弯或中间发暗，常见于眼底最中心的黄斑区出现轻微积水、水肿或随年龄产生的小变化；如果近期经常熬夜、压力大或用过含激素的药物，也容易引起黄斑区短暂积液。"
+        home_tip = "去医院前尽量保持规律作息、少熬夜不揉眼；如果近期用过含激素的药或喷雾，记得把药名记下来告诉医生，也可以每天轮流遮住一只眼看看门框线条有没有变弯加重。"
+    elif any(k in combined_q for k in ("干涩", "眼干", "眼痒", "发痒", "红血丝", "眼红", "流泪", "异物感", "视疲劳")):
+        dept = "眼表角膜科或综合眼科"
+        exams = "常规眼表检查、泪水保护膜稳定度与眼皮出油小管道检查"
+        window = "可先居家温和护理观察 1~2 周，若伴刺痛怕光、分泌物多或戴隐形眼镜请尽快面诊"
+        possible_causes = "干涩、发痒、发红和迎风流泪，常见于长时间看屏幕引起的用眼疲劳、泪水蒸发太快、眼皮出油小管道不畅或轻度过敏；若伴随明显刺痛、怕光或黄白色眼屎，则需排查眼表发炎。"
+        home_tip = "平时看屏幕二十分钟就抬头远眺二十秒并多眨眼，睡前用四十度温热毛巾敷眼十分钟；如果平时戴隐形眼镜或美瞳，不舒服期间建议先停戴，也不要用力揉眼。"
+    elif any(k in combined_q for k in ("眼胀", "眼痛", "虹视", "彩虹", "眼压")):
+        dept = "青光眼专科或综合眼科"
+        exams = "眼压测量、房水排水通道与视神经扫描检查"
+        window = "建议近期（1~2 周内）预约排查；如转为剧烈胀痛伴头痛恶心或看灯有彩虹圈请立刻急诊"
+        possible_causes = "间歇性轻度眼胀常见于近距离用眼过度或暗环境看手机引起的眼肌紧张；如果反复在晚上或关灯后发胀，或者有青光眼家族史，则需要重点排查眼压是否偏高。"
+        home_tip = "晚上看手机、看电视一定要开一盏柔和的灯，喝水少量多次不要一口气猛灌，保持情绪平稳、少熬夜。"
+    else:
+        dept = "综合眼科或眼底病专科"
+        exams = "视力验光、眼表常规检查、眼压测量以及眼底照相或黄斑断层扫描"
+        window = "建议近期（1~2 周内）预约眼科面诊排查"
+        possible_causes = "逐渐出现的视物发糊、雾蒙蒙，常见于眼镜度数变化、白内障或干眼引起的暂时清晰度波动；若平时有糖尿病、高血压或高度近视，也需要顺便排查眼底小血管和黄斑区情况。"
+        home_tip = "就诊时顺手带上以往的眼底报告、平时戴的眼镜以及近期血糖血压记录，方便医生一次对照看明白；若需要放大瞳孔查眼底，当天建议不要自己开车并带一副墨镜。"
+
+    parts = [
+        f"谢谢您把情况补充得很清楚。{context_clause}先放宽心，目前信息里没有出现需要立刻急诊的危险信号，我把为您整理的全面建议放在下面：",
+        f"- **常见可能方向**：{possible_causes}（在线预问诊只帮您理清方向，不能代替医生当面确诊，也不会直接开具药方。）",
+        f"- **建议挂号与时间**：优先预约 **{dept}**，**{window}**。",
+        f"- **面诊可能会做的检查**：医生通常会结合情况安排 **{exams}**，基本都没有痛感，帮您把原因彻底查明白。",
+        f"- **日常护眼与就诊准备**：{home_tip}",
+        "**安全提醒**：如果在等待复诊期间突然出现眼前大量新发黑影飘动、闪光感、视野像被黑幕遮挡、视力骤降或剧烈眼痛头痛，请不要等待预约，立即前往医院眼科急诊。",
+    ]
+    return "\n\n".join(parts)
 
 
 def build_clinical_agent_graph(
@@ -339,14 +641,17 @@ def build_clinical_agent_graph(
         if not label_codes and active.get("has_image") and active.get("care_priority") == "annual_screening":
             label_codes.append("SCREEN_NEGATIVE")
 
+        role = state.get("role", "patient")
+        intent = state.get("intent", "knowledge_education")
         custom_entries = context.get("custom_knowledge") or (
             hospital.list_custom_knowledge() if hospital is not None else []
         )
+        retrieval_q = _build_retrieval_query(state.get("query") or "", context, intent)
         entries = retrieve_knowledge(
-            query=state.get("query") or "",
+            query=retrieval_q,
             label_codes=label_codes,
-            role=state.get("role", "patient"),
-            intent=state.get("intent", "knowledge_education"),
+            role=role,
+            intent=intent,
             urgent=bool(state.get("urgent_detected")),
             care_priority=active.get("care_priority"),
             top_k=3,
@@ -354,7 +659,8 @@ def build_clinical_agent_graph(
         )
         codes = "、".join(e["code"] for e in entries) or "无匹配"
         trace = list(state.get("trace") or [])
-        trace.append(_trace_step("K1 · 医学知识库检索", f"命中 {len(entries)} 条依据（{codes}）"))
+        kb_agent = "K1 · 权威医学指南库检索" if role == "doctor" else "K1 · 患者科普与问诊库检索"
+        trace.append(_trace_step(kb_agent, f"命中 {len(entries)} 条依据（{codes}）"))
         return {"knowledge_entries": entries, "trace": trace}
 
     def route_by_intent(
@@ -564,6 +870,38 @@ def build_clinical_agent_graph(
         entries = state.get("knowledge_entries") or []
         allow_llm = bool(state.get("allow_llm", True))
         trace = list(state.get("trace") or [])
+        conv_history = context.get("conversation_history") or []
+        raw_query = state.get("query") or ""
+
+        if (
+            role == "patient"
+            and not urgent_detected
+            and _needs_patient_inquiry_form(raw_query, conv_history)
+        ):
+            inquiry_card = build_patient_inquiry_card(raw_query, history=conv_history)
+            lead_reply = "别着急，为了给您更稳妥、更有针对性的建议，请先帮我勾选下面几个小问题，了解清楚后我再一次性为您做全面解答。"
+            trace.append(_trace_step(
+                "A3 · 智能问诊信息收集",
+                f"已生成 {len(inquiry_card['questions'])} 道交互式选择题，待患者补充后综合解答",
+            ))
+            return {
+                "trace": trace,
+                "response": {
+                    "ok": True,
+                    "bound": bool(context.get("bound")),
+                    "urgent_detected": False,
+                    "urgent_hits": [],
+                    "needs_followup": True,
+                    "inquiry_card": inquiry_card,
+                    "media_cards": [inquiry_card],
+                    "symptom_context": {
+                        "urgent_detected": False,
+                        "urgent_hits": [],
+                    },
+                    "reply": lead_reply,
+                    "llm_status": "not_needed",
+                },
+            }
 
         offline = _offline_symptom_reply(
             role=role,
@@ -571,6 +909,9 @@ def build_clinical_agent_graph(
             urgent_hits=urgent_hits,
             profile=profile,
             summaries=summaries,
+            entries=entries,
+            query=raw_query,
+            history=conv_history,
         )
         llm_status = "not_needed"
         final_reply = offline
@@ -580,7 +921,7 @@ def build_clinical_agent_graph(
                 generated = llm_generate(
                     role=role,
                     intent="symptom_care",
-                    user_query=state.get("query") or "",
+                    user_query=raw_query,
                     clinical_context=context,
                     knowledge_entries=entries,
                     base_reply=offline,
@@ -595,9 +936,10 @@ def build_clinical_agent_graph(
             except LocalExplanationUnavailable:
                 llm_status = "fallback"
 
+        sym_agent = "A3 · 智能问诊综合解答" if role == "patient" else "A3 · 临床症状评估与急症守门"
         trace.append(_trace_step(
-            "A3 · 症状急症拦截与随访",
-            f"急症={urgent_detected}，结合既往档案生成随访建议（LLM状态={llm_status}）",
+            sym_agent,
+            f"急症={urgent_detected}，结合全部问诊信息生成全面建议（LLM状态={llm_status}）",
         ))
         return {
             "trace": trace,
@@ -606,6 +948,8 @@ def build_clinical_agent_graph(
                 "bound": bool(context.get("bound")),
                 "urgent_detected": urgent_detected,
                 "urgent_hits": urgent_hits,
+                "needs_followup": False,
+                "inquiry_card": None,
                 "symptom_context": {
                     "urgent_detected": urgent_detected,
                     "urgent_hits": urgent_hits,
@@ -642,8 +986,9 @@ def build_clinical_agent_graph(
         elif llm_generate is None:
             llm_status = "not_needed"
 
+        edu_agent = "A4 · 权威循证临床问答" if role == "doctor" else "A4 · 亲切医学科普答疑"
         trace.append(_trace_step(
-            "A4 · 知识库科普与循证答疑",
+            edu_agent,
             f"依据 {len(entries)} 条知识库条款作答（LLM状态={llm_status}）",
         ))
         return {
@@ -661,10 +1006,7 @@ def build_clinical_agent_graph(
         entries = state.get("knowledge_entries") or []
         trace = list(state.get("trace") or [])
         reply_clean = strip_emoji(str(raw_response.get("reply") or raw_response.get("message") or ""))
-        citations = [
-            {"code": item["code"], "title": item["title"], "doc": item["doc"]}
-            for item in entries
-        ]
+        citations = _format_citations(entries)
         trace.append(_trace_step("S1 · 医疗安全护栏校验", "已核验分级边界与零表情输出规范"))
         final_response = {
             **raw_response,
@@ -754,34 +1096,38 @@ def _collect_media_cards(
         return cards
 
     videos: list[dict[str, Any]] = []
-    seen_bvids: set[str] = set()
-    for entry in knowledge_entries:
-        for v in entry.get("videos") or []:
-            bvid = str(v.get("bvid") or "").strip()
-            if bvid and bvid not in seen_bvids:
-                seen_bvids.add(bvid)
-                videos.append(v)
+    if role != "doctor":
+        seen_bvids: set[str] = set()
+        for entry in knowledge_entries:
+            for v in entry.get("videos") or []:
+                bvid = str(v.get("bvid") or "").strip()
+                if bvid and bvid not in seen_bvids:
+                    seen_bvids.add(bvid)
+                    videos.append(v)
 
-    if len(videos) < 2:
-        searched_videos = search_bilibili_videos(
-            query,
-            label_codes=label_codes,
-            limit=2,
-            allow_network=allow_network,
-        )
-        for v in searched_videos:
-            bvid = str(v.get("bvid") or "").strip()
-            if bvid and bvid not in seen_bvids:
-                seen_bvids.add(bvid)
-                videos.append(v)
-            if len(videos) >= 2:
-                break
+        if len(videos) < 2:
+            searched_videos = search_bilibili_videos(
+                query,
+                label_codes=label_codes,
+                limit=2,
+                allow_network=allow_network,
+            )
+            for v in searched_videos:
+                bvid = str(v.get("bvid") or "").strip()
+                if bvid and bvid not in seen_bvids:
+                    seen_bvids.add(bvid)
+                    videos.append(v)
+                if len(videos) >= 2:
+                    break
 
     articles: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
     for entry in knowledge_entries:
         for a in entry.get("articles") or []:
             url = str(a.get("url") or "").strip()
+            dom = str(a.get("domain") or "").lower()
+            if role == "doctor" and any(bad in dom or bad in url.lower() for bad in ("baike.baidu.com", "bilibili.com")):
+                continue
             if url and url not in seen_urls:
                 seen_urls.add(url)
                 articles.append(a)
@@ -802,7 +1148,8 @@ def _collect_media_cards(
             if len(articles) >= 2:
                 break
 
-    cards.extend(videos[:2])
+    if role != "doctor":
+        cards.extend(videos[:2])
     cards.extend(articles[:2])
     return cards
 
@@ -869,8 +1216,9 @@ def stream_clinical_agent_events(
     custom_entries = ctx.get("custom_knowledge") or (
         hospital.list_custom_knowledge() if hospital is not None else []
     )
+    retrieval_q = _build_retrieval_query(clean_query, ctx, intent)
     entries = retrieve_knowledge(
-        query=clean_query,
+        query=retrieval_q,
         label_codes=label_codes,
         role=role,
         intent=intent,
@@ -881,20 +1229,33 @@ def stream_clinical_agent_events(
     )
     codes_str = "、".join(e["code"] for e in entries) or "无匹配"
     kb_summary = f"命中 {len(entries)} 条依据（{codes_str}）"
-    trace.append(_trace_step("K1 · 医学知识库检索", kb_summary))
+    kb_agent = "K1 · 权威医学指南库检索" if role == "doctor" else "K1 · 患者科普与问诊库检索"
+    trace.append(_trace_step(kb_agent, kb_summary))
     yield {
         "type": "trace",
         "step": 2,
         "total": total_steps,
-        "agent": "K1 · 医学知识库检索",
+        "agent": kb_agent,
         "summary": kb_summary,
-        "label": f"K1 · {kb_summary}",
+        "label": f"{kb_agent}：{kb_summary}",
     }
 
+    conv_history = ctx.get("conversation_history") or []
+    needs_inquiry_form = (
+        role == "patient"
+        and intent == "symptom_care"
+        and not urgent_detected
+        and _needs_patient_inquiry_form(clean_query, conv_history)
+    )
+    inquiry_card: dict[str, Any] | None = None
+
     media_cards: list[dict[str, Any]] = []
-    if enable_media_search:
+    if needs_inquiry_form:
+        inquiry_card = build_patient_inquiry_card(clean_query, history=conv_history)
+        media_cards = [inquiry_card]
+    elif enable_media_search:
         media_cards = _collect_media_cards(
-            query=clean_query,
+            query=retrieval_q,
             label_codes=label_codes,
             role=role,
             intent=intent,
@@ -906,17 +1267,26 @@ def stream_clinical_agent_events(
         vid_count = sum(1 for c in media_cards if c.get("type") == "bilibili_video")
         art_count = sum(1 for c in media_cards if c.get("type") == "medical_article")
         chk_count = sum(1 for c in media_cards if c.get("type") == "care_checklist")
-        media_summary = (
-            f"已装配 {vid_count} 条科普视频、{art_count} 篇文献与 {chk_count} 份核对清单"
-            if media_cards
-            else "当前问询无需附加科普视频或文献卡片"
-        )
-        trace.append(_trace_step("M1 · 富媒体科普与视频检索", media_summary))
+        if role == "doctor":
+            media_agent = "M1 · 权威临床文献与共识检索"
+            media_summary = (
+                f"已装配 {art_count} 篇权威临床文献/指南与 {chk_count} 份临床复核清单"
+                if media_cards
+                else "当前问询无需附加外部临床文献卡片"
+            )
+        else:
+            media_agent = "M1 · 科普视频与健康参考检索"
+            media_summary = (
+                f"已装配 {vid_count} 条科普视频、{art_count} 篇健康科普与 {chk_count} 份就医核对清单"
+                if media_cards
+                else "当前问询无需附加科普视频或参考卡片"
+            )
+        trace.append(_trace_step(media_agent, media_summary))
         yield {
             "type": "trace",
             "step": 3,
             "total": total_steps,
-            "agent": "M1 · 富媒体科普与视频检索",
+            "agent": media_agent,
             "summary": media_summary,
             "label": f"M1 · {media_summary}",
         }
@@ -1171,102 +1541,138 @@ def stream_clinical_agent_events(
                 yield {"type": "delta", "text": raw_response.get("reply") or ""}
 
     elif intent == "symptom_care":
-        profile = ctx.get("patient_profile") or {}
-        summaries = list(ctx.get("history_summaries") or [])
-        offline = _offline_symptom_reply(
-            role=role,
-            urgent_detected=urgent_detected,
-            urgent_hits=urgent_hits,
-            profile=profile,
-            summaries=summaries,
-        )
-        llm_status = "not_needed"
-        final_reply = offline
-        yield {
-            "type": "trace",
-            "step": 3,
-            "total": 4,
-            "agent": "A3 · 症状急症拦截与随访",
-            "summary": "急症守门已核验，正在组织随访建议...",
-            "label": "A3 · 正在结合病史生成随访建议...",
-        }
+        if needs_inquiry_form and inquiry_card is not None:
+            lead_reply = "别着急，为了给您更稳妥、更有针对性的建议，请先帮我勾选下面几个小问题，了解清楚后我再一次性为您做全面解答。"
+            sym_agent = "A3 · 智能问诊信息收集"
+            inq_summary = f"已生成 {len(inquiry_card['questions'])} 道交互式选择题，待患者补充后综合解答"
+            trace.append(_trace_step(sym_agent, inq_summary))
+            yield {
+                "type": "trace",
+                "step": total_steps - 1,
+                "total": total_steps,
+                "agent": sym_agent,
+                "summary": inq_summary,
+                "label": f"A3 · {inq_summary}",
+            }
+            yield {"type": "delta", "text": lead_reply}
+            raw_response = {
+                "ok": True,
+                "bound": bool(ctx.get("bound")),
+                "urgent_detected": False,
+                "urgent_hits": [],
+                "needs_followup": True,
+                "inquiry_card": inquiry_card,
+                "symptom_context": {
+                    "urgent_detected": False,
+                    "urgent_hits": [],
+                },
+                "reply": lead_reply,
+                "llm_status": "not_needed",
+            }
+        else:
+            profile = ctx.get("patient_profile") or {}
+            summaries = list(ctx.get("history_summaries") or [])
+            offline = _offline_symptom_reply(
+                role=role,
+                urgent_detected=urgent_detected,
+                urgent_hits=urgent_hits,
+                profile=profile,
+                summaries=summaries,
+                entries=entries,
+                query=clean_query,
+                history=conv_history,
+            )
+            llm_status = "not_needed"
+            final_reply = offline
+            sym_agent = "A3 · 智能问诊综合解答" if role == "patient" else "A3 · 临床症状评估与急症守门"
+            yield {
+                "type": "trace",
+                "step": total_steps - 1,
+                "total": total_steps,
+                "agent": sym_agent,
+                "summary": "急症守门已核验，正在结合全部问诊信息生成全面解答...",
+                "label": "A3 · 正在结合您的补充信息整理全面建议..." if role == "patient" else "A3 · 正在结合临床指南评估主诉...",
+            }
 
-        has_llm = allow_llm and (llm_stream is not None or llm_generate is not None)
-        if urgent_detected and role == "patient":
-            yield {"type": "delta", "text": offline}
-            if has_llm:
-                extra_parts = []
-                started_extra = False
-                heading = "\n\n就医准备补充："
+            has_llm = allow_llm and (llm_stream is not None or llm_generate is not None)
+            if urgent_detected and role == "patient":
+                yield {"type": "delta", "text": offline}
+                if has_llm:
+                    extra_parts = []
+                    started_extra = False
+                    heading = "\n\n就医准备补充："
+                    try:
+                        for chunk in _stream_llm_text("symptom_care", offline):
+                            if not chunk:
+                                continue
+                            extra_parts.append(chunk)
+                            if not started_extra:
+                                started_extra = True
+                                yield {"type": "delta", "text": heading + chunk}
+                            else:
+                                yield {"type": "delta", "text": chunk}
+                        if extra_parts:
+                            final_reply = f"{offline}{heading}{''.join(extra_parts)}"
+                            llm_status = "generated"
+                    except LocalExplanationUnavailable:
+                        llm_status = "fallback"
+                        if started_extra:
+                            yield {"type": "replace_text", "text": offline}
+            elif has_llm:
+                gen_parts = []
+                started_gen = False
                 try:
                     for chunk in _stream_llm_text("symptom_care", offline):
                         if not chunk:
                             continue
-                        extra_parts.append(chunk)
-                        if not started_extra:
-                            started_extra = True
-                            yield {"type": "delta", "text": heading + chunk}
-                        else:
-                            yield {"type": "delta", "text": chunk}
-                    if extra_parts:
-                        final_reply = f"{offline}{heading}{''.join(extra_parts)}"
+                        started_gen = True
+                        gen_parts.append(chunk)
+                        yield {"type": "delta", "text": chunk}
+                    if gen_parts:
+                        final_reply = "".join(gen_parts)
                         llm_status = "generated"
+                    else:
+                        yield {"type": "delta", "text": offline}
                 except LocalExplanationUnavailable:
                     llm_status = "fallback"
-                    if started_extra:
+                    if started_gen:
                         yield {"type": "replace_text", "text": offline}
-        elif has_llm:
-            gen_parts = []
-            started_gen = False
-            try:
-                for chunk in _stream_llm_text("symptom_care", offline):
-                    if not chunk:
-                        continue
-                    started_gen = True
-                    gen_parts.append(chunk)
-                    yield {"type": "delta", "text": chunk}
-                if gen_parts:
-                    final_reply = "".join(gen_parts)
-                    llm_status = "generated"
-                else:
-                    yield {"type": "delta", "text": offline}
-            except LocalExplanationUnavailable:
-                llm_status = "fallback"
-                if started_gen:
-                    yield {"type": "replace_text", "text": offline}
-                else:
-                    yield {"type": "delta", "text": offline}
-        else:
-            yield {"type": "delta", "text": offline}
+                    else:
+                        yield {"type": "delta", "text": offline}
+            else:
+                yield {"type": "delta", "text": offline}
 
-        trace.append(_trace_step(
-            "A3 · 症状急症拦截与随访",
-            f"急症={urgent_detected}，结合既往档案生成随访建议（LLM状态={llm_status}）",
-        ))
-        raw_response = {
-            "ok": True,
-            "bound": bool(ctx.get("bound")),
-            "urgent_detected": urgent_detected,
-            "urgent_hits": urgent_hits,
-            "symptom_context": {
+            trace.append(_trace_step(
+                sym_agent,
+                f"急症={urgent_detected}，结合全部问诊信息生成全面建议（LLM状态={llm_status}）",
+            ))
+            raw_response = {
+                "ok": True,
+                "bound": bool(ctx.get("bound")),
                 "urgent_detected": urgent_detected,
                 "urgent_hits": urgent_hits,
-            },
-            "reply": final_reply,
-            "llm_status": llm_status,
-        }
+                "needs_followup": False,
+                "inquiry_card": None,
+                "symptom_context": {
+                    "urgent_detected": urgent_detected,
+                    "urgent_hits": urgent_hits,
+                },
+                "reply": final_reply,
+                "llm_status": llm_status,
+            }
 
     else:
         offline = _offline_education_reply(role, entries)
         llm_status = "fallback"
         final_reply = offline
+        edu_agent = "A4 · 权威循证临床问答" if role == "doctor" else "A4 · 亲切医学科普答疑"
         yield {
             "type": "trace",
-            "step": 3,
-            "total": 4,
-            "agent": "A4 · 知识库科普与循证答疑",
-            "summary": f"正在结合 {len(entries)} 条知识库条款组织回答...",
-            "label": "A4 · 正在结合医学知识库解答...",
+            "step": total_steps - 1,
+            "total": total_steps,
+            "agent": edu_agent,
+            "summary": f"正在依据 {len(entries)} 条知识库条款组织回答...",
+            "label": "A4 · 正在结合权威指南生成临床答疑..." if role == "doctor" else "A4 · 正在为您整理亲切易懂的护眼科普...",
         }
         has_llm = allow_llm and (llm_stream is not None or llm_generate is not None)
         if has_llm:
@@ -1295,7 +1701,7 @@ def stream_clinical_agent_events(
             yield {"type": "delta", "text": offline}
 
         trace.append(_trace_step(
-            "A4 · 知识库科普与循证答疑",
+            edu_agent,
             f"依据 {len(entries)} 条知识库条款作答（LLM状态={llm_status}）",
         ))
         raw_response = {
@@ -1306,10 +1712,7 @@ def stream_clinical_agent_events(
         }
 
     reply_clean = strip_emoji(str(raw_response.get("reply") or raw_response.get("message") or ""))
-    citations = [
-        {"code": item["code"], "title": item["title"], "doc": item["doc"]}
-        for item in entries
-    ]
+    citations = _format_citations(entries)
     trace.append(_trace_step("S1 · 医疗安全护栏校验", "已核验分级边界与临床用语规范"))
     yield {
         "type": "trace",

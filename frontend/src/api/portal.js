@@ -67,22 +67,46 @@ export async function sendPortalChat(payload) {
  * Stream chat responses via Server-Sent Events (trace + text delta + replace + final payload).
  */
 export async function streamPortalChat(payload, { onTrace, onStage, onDelta, onReplace, onDone, onError } = {}) {
-  const response = await fetch("/v1/his/portal/chat/stream", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "text/event-stream",
-    },
-    body: JSON.stringify(payload),
-  });
+  const sendBody = { ...(payload || {}) };
+  if (Array.isArray(sendBody.history) && sendBody.history.length === 0) {
+    delete sendBody.history;
+  }
+
+  const doPost = (bodyObj) =>
+    fetch("/v1/his/portal/chat/stream", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+      },
+      body: JSON.stringify(bodyObj),
+    });
+
+  let response = await doPost(sendBody);
+
+  // Graceful fallback if an un-restarted older backend rejects the new `history` field with HTTP 422.
+  if (response.status === 422 && Object.prototype.hasOwnProperty.call(sendBody, "history")) {
+    const retryBody = { ...sendBody };
+    delete retryBody.history;
+    response = await doPost(retryBody);
+  }
 
   if (!response.ok || !response.body) {
-    let errText = "请求失败，请稍后重试。";
+    let errText = `请求失败（HTTP ${response.status}），请确认本地后端已重启并运行正常。`;
     try {
       const errJson = await response.json();
-      if (errJson?.reply) errText = errJson.reply;
+      if (errJson?.reply) {
+        errText = errJson.reply;
+      } else if (errJson?.message) {
+        errText = errJson.message;
+      } else if (response.status === 422 && Array.isArray(errJson?.detail)) {
+        const fields = errJson.detail.map((d) => (Array.isArray(d?.loc) ? d.loc.join(".") : "")).filter(Boolean);
+        errText = `请求参数未被当前后端接受（HTTP 422${fields.length ? `: ${fields.join(", ")}` : ""}），请重启 python run.py 使最新后端生效。`;
+      }
     } catch {
-      // ignore
+      if (response.status >= 500) {
+        errText = `无法连接本地后端服务（HTTP ${response.status}），请确认 python run.py 正在运行。`;
+      }
     }
     onError?.({ ok: false, reply: errText });
     return null;

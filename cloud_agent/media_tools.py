@@ -424,6 +424,108 @@ _FALLBACK_ARTICLES: dict[str, list[dict[str, Any]]] = {
 }
 
 
+_DOCTOR_FALLBACK_ARTICLES: dict[str, list[dict[str, Any]]] = {
+    "dr": [
+        {
+            "title": "我国糖尿病视网膜病变临床诊疗指南（2022年）— ICDR 分级与 DME 管理",
+            "url": "https://www.cma.org.cn/",
+            "domain": "中华医学会眼科学分会眼底病学组",
+            "snippet": "明确 4-2-1 重度 NPDR 判定标准、CI-DME/NCI-DME 的 OCT 评估路径及抗 VEGF/PRP 专科转诊窗口。",
+        },
+        {
+            "title": "AAO Preferred Practice Pattern: Diabetic Retinopathy (2024)",
+            "url": "https://www.aao.org/education/preferred-practice-pattern/diabetic-retinopathy-ppp",
+            "domain": "American Academy of Ophthalmology",
+            "snippet": "Evidence-based screening intervals, OCT evaluation for macular edema, and referral thresholds for severe NPDR and PDR.",
+        },
+    ],
+    "glaucoma": [
+        {
+            "title": "中国青光眼指南（2020年）— 视盘结构评估与房角/视野排查规范",
+            "url": "https://www.cma.org.cn/",
+            "domain": "中华医学会眼科学分会青光眼学组",
+            "snippet": "强调结合 Goldmann 眼压、CCT、前房角镜/UBM、RNFL/GCIPL OCT 与标准自动视野综合评估，严禁单凭彩照 vCDR 确诊。",
+        },
+        {
+            "title": "AAO Preferred Practice Pattern: Primary Open-Angle Glaucoma (2024)",
+            "url": "https://www.aao.org/education/preferred-practice-pattern/primary-open-angle-glaucoma-ppp",
+            "domain": "American Academy of Ophthalmology",
+            "snippet": "Clinical guidelines on optic disc cupping asymmetry, RNFL OCT quantification, and visual field progression monitoring.",
+        },
+    ],
+    "macula": [
+        {
+            "title": "中国年龄相关性黄斑变性临床诊疗指南（2023年）— Beckman 分类与 PCV 鉴别",
+            "url": "https://www.cma.org.cn/",
+            "domain": "中华医学会眼科学分会眼底病学组",
+            "snippet": "规范玻璃膜疣（DN）与早中晚期 AMD 分类边界，强调 OCT/OCTA 及 ICGA 在鉴别湿性 AMD 与 PCV 中的关键价值。",
+        },
+        {
+            "title": "AAO Preferred Practice Pattern: Age-Related Macular Degeneration (2024)",
+            "url": "https://www.aao.org/education/preferred-practice-pattern/age-related-macular-degeneration-ppp",
+            "domain": "American Academy of Ophthalmology",
+            "snippet": "Diagnostic OCT/OCTA criteria for macular neovascularization and risk stratification of drusen phenotypes.",
+        },
+    ],
+    "urgent": [
+        {
+            "title": "NEI Clinical Reference: Retinal Detachment & Acute Visual Warning Signs",
+            "url": "https://www.nei.nih.gov/learn-about-eye-health/eye-conditions-and-diseases/retinal-detachment",
+            "domain": "National Eye Institute (NIH)",
+            "snippet": "Sudden increase in floaters, photopsia, or curtain-like visual field loss requires same-day dilated fundus evaluation regardless of screening photos.",
+        },
+        {
+            "title": "中国视网膜静脉阻塞临床诊疗专家共识 — 缺血型鉴别与黄斑水肿评估",
+            "url": "https://www.cma.org.cn/",
+            "domain": "中华医学会眼科学分会眼底病学组",
+            "snippet": "明确 BRVO/CRVO 的 OCT 与 FFA 评估路径、虹膜新生血管监测及高血压等全身危险因素协同筛查。",
+        },
+    ],
+    "myopia": [
+        {
+            "title": "高度近视眼底病变诊疗专家共识 — META-PM 分级与并发症随访",
+            "url": "https://www.cma.org.cn/",
+            "domain": "中华医学会眼科学分会",
+            "snippet": "依据 META-PM C0–C4 分级及附加病变评估病理性近视，强调黄斑 OCT 排查 MTM/mCNV 及年度散瞳周边视网膜检查。",
+        },
+        {
+            "title": "PubMed Clinical Evidence: Pathologic Myopia & Myopic Traction Maculopathy",
+            "url": "https://pubmed.ncbi.nlm.nih.gov/?term=pathologic+myopia+META-PM+OCT",
+            "domain": "PubMed (NCBI)",
+            "snippet": "Peer-reviewed ophthalmology evidence on high myopia fundus grading, posterior staphyloma, and retinal break surveillance.",
+        },
+    ],
+    "anterior": [
+        {
+            "title": "中国干眼临床诊疗专家共识（2020年）— OSDI、FBUT 与 MGD 分层评估",
+            "url": "https://www.cma.org.cn/",
+            "domain": "亚洲干眼协会中国分会 / 中华医学会角膜病学组",
+            "snippet": "规范 OSDI 问卷、泪膜破裂时间（≤5s 异常）、角膜荧光素染色与睑板腺功能障碍分级诊断路径。",
+        },
+        {
+            "title": "TFOS DEWS II Diagnostic Methodology & Management Report",
+            "url": "https://pubmed.ncbi.nlm.nih.gov/28736339/",
+            "domain": "The Ocular Surface (PubMed)",
+            "snippet": "International consensus criteria for dry eye triage, tear film homeostasis markers, and differential exclusion of keratitis/uveitis.",
+        },
+    ],
+    "cataract": [
+        {
+            "title": "AAO Preferred Practice Pattern: Cataract in the Adult Eye (2024)",
+            "url": "https://www.aao.org/education/preferred-practice-pattern/cataract-in-adult-eye-ppp",
+            "domain": "American Academy of Ophthalmology",
+            "snippet": "Slit-lamp cataract grading, preoperative macular OCT assessment, and B-scan ultrasonography when dense media opacity obscures the fundus.",
+        },
+        {
+            "title": "中国白内障围手术期用药及诊疗专家共识 — 屈光介质混浊与术前眼底评估",
+            "url": "https://www.cma.org.cn/",
+            "domain": "中华医学会眼科学分会白内障学组",
+            "snippet": "强调白内障术前充分评估黄斑与视网膜功能，警惕介质混浊对眼底彩照质控及 OCT 信号强度的干扰。",
+        },
+    ],
+}
+
+
 def sanitize_search_query(raw_query: str) -> str:
     """Strip PII-like tokens, paths, and noise before issuing external web searches."""
     text = str(raw_query or "").strip()
@@ -806,21 +908,24 @@ def search_medical_articles(
 
         if role == "doctor":
             try:
-                _append_items(_fetch_pubmed_articles_live(profile["en_pubmed"], limit=1))
+                _append_items(_fetch_pubmed_articles_live(profile["en_pubmed"], limit=limit))
             except Exception:
                 pass
             if len(collected) < limit:
-                try:
-                    _append_items(_fetch_bilibili_articles_live(profile["cn_article"], limit=limit))
-                except Exception:
-                    pass
-            if len(collected) < limit:
-                try:
-                    baike_card = _fetch_baike_medical_lemma(profile["lemma"])
-                    if baike_card:
-                        _append_items([baike_card])
-                except Exception:
-                    pass
+                doc_pool = _DOCTOR_FALLBACK_ARTICLES.get(topic) or _DOCTOR_FALLBACK_ARTICLES["dr"]
+                _append_items(
+                    [
+                        {
+                            "type": "medical_article",
+                            "title": item["title"],
+                            "url": item["url"],
+                            "domain": item["domain"],
+                            "snippet": item["snippet"],
+                            "source_tag": "权威临床指南",
+                        }
+                        for item in doc_pool
+                    ]
+                )
         else:
             try:
                 baike_card = _fetch_baike_medical_lemma(profile["lemma"])
@@ -838,7 +943,11 @@ def search_medical_articles(
             _set_cached("article", cache_key, collected)
             return collected[:limit]
 
-    fallback_pool = _FALLBACK_ARTICLES.get(topic) or _FALLBACK_ARTICLES["dr"]
+    fallback_pool = (
+        (_DOCTOR_FALLBACK_ARTICLES.get(topic) or _DOCTOR_FALLBACK_ARTICLES["dr"])
+        if role == "doctor"
+        else (_FALLBACK_ARTICLES.get(topic) or _FALLBACK_ARTICLES["dr"])
+    )
     return [
         {
             "type": "medical_article",
@@ -846,7 +955,7 @@ def search_medical_articles(
             "url": item["url"],
             "domain": item["domain"],
             "snippet": item["snippet"],
-            "source_tag": "权威科普参考" if role == "patient" else "临床参考指南",
+            "source_tag": "权威科普参考" if role == "patient" else "权威临床指南",
         }
         for item in fallback_pool[: max(1, limit)]
     ]
@@ -928,7 +1037,7 @@ def build_care_checklist_card(
             {
                 "id": f"chk-{report_id}-2",
                 "label": "就诊当日预留散瞳检查时间（勿自行驾车）",
-                "detail": "医生可能需要进行散瞳眼底与 OCT 断层检查，检查后数小时内视近会略显模糊。",
+                "detail": "医生可能需要放大瞳孔查眼底或做眼底断层扫描，检查后数小时内看近会略显模糊。",
                 "checked": False,
             },
             {
@@ -949,7 +1058,7 @@ def build_care_checklist_card(
             {
                 "id": f"chk-{report_id}-2",
                 "label": "每周完成一次居家护眼自测",
-                "detail": "可使用本工作台【居家视功能自测】记录阿姆斯勒方格与 OSDI 干眼评分。",
+                "detail": "可使用工作台里的居家自测工具，看看方格线条是否笔直、测一测干眼与视疲劳程度。",
                 "checked": False,
             },
             {

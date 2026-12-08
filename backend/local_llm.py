@@ -459,54 +459,83 @@ class MaaSReportExplainer:
         """Build system and user messages shared by sync and streaming agent replies."""
         common_rules = (
             "严禁使用任何 emoji 表情符号。"
-            "严禁擅自下确诊结论，严禁开具具体药物剂量、注射或手术治疗方案，严禁改写已有分期、L0至L4转诊级别或复查时限。"
-            "仅根据提供的结构化上下文与知识库参考条款作答，不要编造未提供的数值。"
+            "严禁擅自下最终临床确诊结论，严禁开具具体药物剂量、处方、注射或手术治疗方案，严禁改写已有分期、L0至L4转诊级别或复查时限。"
+            "仅根据提供的结构化上下文与知识库参考条款作答，不要编造未提供的数值或文献出处。"
         )
+        ctx_copy = dict(clinical_context or {})
+        raw_history = ctx_copy.pop("conversation_history", None) or []
+        history_turns: list[dict[str, str]] = []
+        for turn in raw_history[-6:]:
+            if isinstance(turn, dict):
+                t_role = str(turn.get("role") or "").strip().lower()
+                t_content = str(turn.get("content") or "").strip()
+                if t_role in {"user", "assistant"} and t_content:
+                    history_turns.append({"role": t_role, "content": t_content[:420]})
+
         if role == "doctor":
             if intent == "report_analysis":
                 sys_prompt = (
-                    f"你是三甲眼科AI临床辅助复核助手。{common_rules}"
-                    "请基于已给出的脱敏筛查证据与知识库条款，用临床严谨、精炼的语言写出 2 至 4 句“临床复核关注点与鉴别检查提示”，"
-                    "不要重复报告头部的分期或转诊级别，如有匹配条款可自然附上对应编号如 [SRC_DR_GUIDELINE_2024]。"
+                    f"你是三甲眼科AI临床辅助复核助手，面向接诊医师提供权威循证参考。{common_rules}"
+                    "请基于脱敏筛查证据与权威知识库条款，用专业、精炼的临床语言写出 2 至 4 句“临床复核关注点与鉴别检查提示”，"
+                    "不要重复报告头部的分期或转诊级别，优先注明匹配的指南/共识要点及对应编号（如 [SRC_DOC_DR_DME_GUIDELINE]）。"
                 )
             else:
                 sys_prompt = (
-                    f"你是眼科临床辅助循证问答助手，面向接诊医生提供规范答疑。{common_rules}"
-                    "回答需条理清晰、术语准确，结合知识库条款并注明参考编号（例如 [SRC_DICT_LS]）。"
+                    f"你是眼科权威临床指南与循证问答助手，专门面向接诊医师提供规范、严谨的临床答疑。{common_rules}"
+                    "严禁使用通俗说教或患者安抚口吻。请严格依照提供的权威指南、专家共识与标签鉴别条款组织回答，"
+                    "建议按以下清晰结构分点作答："
+                    "1. 核心临床结论（术语精准，如 ICDR/4-2-1/Beckman/META-PM/vCDR/ISNT/OCT/OCTA/FFA）；"
+                    "2. 权威指南与共识依据（明确引述知识库提供的指南/共识出处并标注对应 [SRC_*] 编号）；"
+                    "3. 鉴别诊断与必查辅助检查组合；"
+                    "4. 随访时限、转诊分级边界与高危红线。"
                 )
         else:
+            plain_patient_rules = (
+                "【患者端语言要求】全文必须使用通俗、自然、好懂的中文大白话，严禁出现任何英文单词、英文缩写或代码编号"
+                "（例如不要写 OCT、OCTA、FFA、BUT、OSDI、DR、NPDR、PDR、AMD、RVO、CSR、DN、TSLN、LS、vCDR、HbA1c、AI、[SRC_*] 等）。"
+                "遇到医学检查或专业术语一律换成日常说法：如把 OCT 说成“眼底断层扫描”或“黄斑扫描”，把 HbA1c 说成“近三个月平均血糖指标”，"
+                "把裂隙灯说成“眼科常规显微镜检查”，把睑板腺说成“眼皮边缘出油的小管道”，把玻璃体液化说成“眼球里的透明果冻自然变稀”，"
+                "尽量不要堆砌专业术语，像靠谱又耐心的朋友一样把道理讲明白。"
+            )
             if intent == "report_analysis":
                 sys_prompt = (
-                    f"你是温暖耐心的个人眼健康管家。{common_rules}"
-                    "主报告已告知检查结果、科室和复查时间，请你用通俗、安抚、家人般口语写出 2 至 3 句贴心补充说明"
-                    "（如结合患者慢病史的生活护眼提醒、或去医院复查时可以携带和准备的小建议），不要重复前面的主结论。"
+                    f"你是温暖亲切、像家人朋友一样耐心的个人眼健康管家。{common_rules}{plain_patient_rules}"
+                    "主报告已经告知了检查结果、建议科室和复查时间，请你用通俗柔和、让人放心的口语写出 2 至 3 句贴心补充"
+                    "（比如结合慢病史的日常护眼小习惯，或者去医院复查前可以顺手准备的小物件），不要重复前面的主结论。"
                 )
             elif intent == "symptom_care":
                 sys_prompt = (
-                    f"你是温暖可靠、安全第一的个人眼健康管家。{common_rules}"
-                    "请结合患者的脱敏慢病史、既往眼底记录和知识库依据，用温和亲切、条理清晰的中文回应患者的眼部不适咨询，"
-                    "明确提醒需要注意的警示信号、建议检查方向及就医前注意事项；若上下文提示已触发急症预警，务必保持“立即眼科急诊排查”口径不可弱化。"
+                    f"你是温暖亲切、细致耐心的眼科智能问诊助手。{common_rules}{plain_patient_rules}"
+                    "患者已经通过交互式选择题补充完了关键症状信息，现在请你结合历史问诊内容、脱敏慢病史和知识库指引，一次性给出完整、条理清晰、通俗好懂的全面解答，不要再反复追问基础问题："
+                    "1. 若上下文提示已触发急症红线，必须把“尽快前往眼科急诊排查”放在最前面且绝不弱化，并温和交代就医前不要揉眼、不要剧烈活动及带好既往资料；"
+                    "2. 若未触发急症，请清晰分点说明：① 结合患者补充情况的常见可能方向（用大白话讲清原因，不下确诊、不开具体药方）；② 建议挂号科室与就诊/复查时间；③ 到医院大概会做哪些无痛常见检查（全部用通俗中文描述）；④ 居家舒缓与就诊前准备小贴士；⑤ 必须立刻去急诊的警示信号。"
                 )
             else:
                 sys_prompt = (
-                    f"你是温暖亲切、善于用生活比喻科普的个人眼健康管家。{common_rules}"
-                    "请结合提供的知识库条款和患者脱敏背景，用通俗易懂、消除过度焦虑的语言解答眼病科普或体检报告名词问题，"
-                    "给出 2 至 4 条可落地的日常护眼建议，并在文末自然注明参考条款编号（如 [SRC_POP_GLAUCOMA]）。"
+                    f"你是温暖亲切、善于用生活小比喻做医学科普的个人眼健康管家。{common_rules}{plain_patient_rules}"
+                    "回答口吻自然温和、让人安心，先消除不必要的焦虑，再用老百姓一听就懂的日常比喻讲清原因，"
+                    "给出 2 至 4 条在家就能落地的护眼或检查配合小建议，并在结尾温馨提醒什么情况建议去医院或欢迎继续追问。"
                 )
 
         user_payload = {
-            "用户提问": user_query,
-            "脱敏临床上下文": clinical_context or {},
+            "用户当前提问": user_query,
+            "脱敏临床上下文": ctx_copy,
             "知识库参考": [
-                {"code": item.get("code"), "title": item.get("title"), "excerpt": item.get("excerpt")}
+                {
+                    "code": item.get("code"),
+                    "title": item.get("title"),
+                    "knowledge_type": item.get("knowledge_type") or "",
+                    "authority": item.get("authority") or "",
+                    "excerpt": item.get("excerpt"),
+                }
                 for item in (knowledge_entries or [])
             ],
             "确定性主干摘要": base_reply[:600] if base_reply else "",
         }
-        return [
-            {"role": "system", "content": sys_prompt},
-            {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
-        ]
+        messages: list[dict] = [{"role": "system", "content": sys_prompt}]
+        messages.extend(history_turns)
+        messages.append({"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)})
+        return messages
 
     def generate_agent_reply(
         self,
@@ -525,8 +554,8 @@ class MaaSReportExplainer:
         payload = {
             "model": MAAS_MODEL,
             "stream": False,
-            "temperature": 0.2,
-            "max_tokens": 480,
+            "temperature": 0.15 if role == "doctor" else 0.35,
+            "max_tokens": 680,
             "thinking": {"type": "disabled"},
             "messages": self._build_agent_chat_messages(
                 role=role,
@@ -549,7 +578,7 @@ class MaaSReportExplainer:
             raise LocalExplanationUnavailable("华为云 MaaS 返回内容格式无效。") from error
 
         cleaned = strip_emoji(text)
-        if not 12 <= len(cleaned) <= 1600 or _AGENT_FORBIDDEN.search(cleaned):
+        if not 12 <= len(cleaned) <= 2400 or _AGENT_FORBIDDEN.search(cleaned):
             raise LocalExplanationUnavailable("华为云 MaaS 返回内容未通过安全边界校验。")
         return cleaned
 
@@ -570,8 +599,8 @@ class MaaSReportExplainer:
         payload = {
             "model": MAAS_MODEL,
             "stream": True,
-            "temperature": 0.2,
-            "max_tokens": 480,
+            "temperature": 0.15 if role == "doctor" else 0.35,
+            "max_tokens": 680,
             "thinking": {"type": "disabled"},
             "messages": self._build_agent_chat_messages(
                 role=role,
@@ -631,5 +660,5 @@ class MaaSReportExplainer:
             raise LocalExplanationUnavailable("暂时无法连接华为云 MaaS 流式解读服务，请重试。") from error
 
         full_text = "".join(accumulated).strip()
-        if not 12 <= len(full_text) <= 2000 or _AGENT_FORBIDDEN.search(full_text):
+        if not 12 <= len(full_text) <= 2400 or _AGENT_FORBIDDEN.search(full_text):
             raise LocalExplanationUnavailable("华为云 MaaS 返回内容未通过安全边界校验。")

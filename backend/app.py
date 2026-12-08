@@ -725,8 +725,9 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
                 patient_name = local_meta.get("patient_name")
                 if local_meta.get("bound") and patient_name:
                     if body.role == "doctor":
-                        greeting_prefix = f"会诊患者：**{patient_name}**（{local_meta.get('phone') or '--'}）\n"
-                    else:
+                        if body.action in {"bind", "report_or_diagnose"} or will_infer or (ctx.get("active_report") is not None):
+                            greeting_prefix = f"会诊患者：**{patient_name}**（{local_meta.get('phone') or '--'}）\n"
+                    elif not local_meta.get("has_history"):
                         greeting_prefix = f"{patient_name}您好，"
 
                 loop = asyncio.get_running_loop()
@@ -824,7 +825,7 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
                 if final_agent_res is None:
                     raise RuntimeError("智能体未返回最终结构化结果。")
 
-                if not final_agent_res.get("media_cards"):
+                if not final_agent_res.get("media_cards") and not final_agent_res.get("needs_followup"):
                     active_rep = (ctx or {}).get("active_report") or {}
                     lbls = list(active_rep.get("reached_labels") or [])
                     dr_g = active_rep.get("dr_grade")
@@ -944,21 +945,30 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
     # --- Living Agent-Managed Ophthalmology Knowledge Hub routes ---
 
     @app.get("/v1/his/knowledge", include_in_schema=False)
-    def his_list_knowledge(category: str = "all", q: str = "", role: str = "all"):
+    def his_list_knowledge(category: str = "all", q: str = "", role: str = "all", knowledge_type: str = "all"):
         custom_entries = hospital.list_custom_knowledge()
-        items = list_all_knowledge_items(custom_entries, category=category, query=q)
         role_clean = (role or "all").strip().lower()
+        items = list_all_knowledge_items(
+            custom_entries,
+            category=category,
+            query=q,
+            role=role_clean,
+            knowledge_type=knowledge_type,
+        )
         payload_items = []
         for item in items:
             row = {
                 "code": item["code"],
                 "title": item["title"],
                 "doc": item["doc"],
+                "audience": item["audience"],
+                "knowledge_type": item["knowledge_type"],
+                "authority": item["authority"],
                 "category": item["category"],
                 "keywords": item["keywords"],
                 "patient_content": item["patient_content"],
                 "clinical_content": item["clinical_content"],
-                "videos": item["videos"],
+                "videos": [] if role_clean == "doctor" else item["videos"],
                 "articles": item["articles"],
                 "source_meta": item["source_meta"],
                 "updated_utc": item["updated_utc"],
@@ -998,8 +1008,8 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
                     {
                         "step": 1,
                         "total": 4,
-                        "agent": "C1 · 医学文献与共识检索",
-                        "summary": f"正在检索「{topic}」权威科普与眼科诊疗指南...",
+                        "agent": "C1 · 权威临床文献与指南检索",
+                        "summary": f"正在面向医生端检索「{topic}」PubMed 文献与权威眼科指南共识...",
                     },
                 )
                 articles = await run_in_threadpool(
@@ -1015,8 +1025,8 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
                     {
                         "step": 2,
                         "total": 4,
-                        "agent": "C2 · B站科普视频精选",
-                        "summary": f"已检索 {len(articles)} 篇医学参考资料，正在匹配 B 站科普视频...",
+                        "agent": "C2 · 患者科普视频精选",
+                        "summary": f"已锁定 {len(articles)} 篇权威临床参考，正在为患者科普侧匹配 B 站科普视频...",
                     },
                 )
                 videos = await run_in_threadpool(
@@ -1031,8 +1041,8 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
                     {
                         "step": 3,
                         "total": 4,
-                        "agent": "C3 · 医患双视角结构化编撰",
-                        "summary": f"已锁定 {len(videos)} 条科普视频，正在合成医生版循证摘要与患者版通俗宣教...",
+                        "agent": "C3 · 医患双端内容分化编撰",
+                        "summary": f"正在生成「患者亲切科普与问诊提示」与「医生权威循证要点」...",
                     },
                 )
 
@@ -1041,6 +1051,8 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
                         "code": f"WEB_REF_{idx + 1}",
                         "title": art["title"],
                         "doc": art["domain"],
+                        "authority": art["domain"],
+                        "knowledge_type": "权威指南",
                         "excerpt": art["snippet"],
                     }
                     for idx, art in enumerate(articles)
@@ -1061,7 +1073,10 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
                             patient_text = report_explainer.generate_agent_reply(
                                 role="patient",
                                 intent="knowledge_education",
-                                user_query=f"请面向眼科患者撰写关于「{topic}」的通俗护眼科普，说明核心风险、检查配合与何时需要及时线下就医。",
+                                user_query=(
+                                    f"请面向眼科患者，用通俗易懂的日常中文撰写关于「{topic}」的科普与就医提示，"
+                                    "讲清常见原因、日常护眼习惯、去医院前可以观察哪些情况以及急诊警示信号，不要出现英文缩写、代码编号或晦涩专业术语。"
+                                ),
                                 clinical_context={"bound": False},
                                 knowledge_entries=ref_entries,
                                 base_reply="",
@@ -1069,7 +1084,10 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
                             clinical_text = report_explainer.generate_agent_reply(
                                 role="doctor",
                                 intent="knowledge_education",
-                                user_query=f"请面向眼科医生整理关于「{topic}」的临床速查要点，涵盖影像特征、关键鉴别检查（如OCT/眼压/视野）及随访分诊边界。",
+                                user_query=(
+                                    f"请严格面向眼科医师，依据权威临床指南与检索文献整理关于「{topic}」的循证临床问答速查："
+                                    "涵盖核心临床表现、指南/共识依据、关键鉴别诊断与必查辅助检查（如 OCT/OCTA/FFA/眼压/视野）以及 L0-L4 随访转诊边界。"
+                                ),
                                 clinical_context={"bound": False},
                                 knowledge_entries=ref_entries,
                                 base_reply="",
@@ -1082,20 +1100,20 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
                     if not patient_text:
                         art_highlights = "；".join(a["snippet"] for a in articles if a.get("snippet"))
                         patient_text = (
-                            f"什么是「{topic}」？{art_highlights or '它与眼底视网膜或视功能健康密切相关。'}\n\n"
-                            "日常关注要点：\n"
-                            "1. 建议按医生或随访系统建议的周期完成眼底照相或常规视力检查，长期变化对比比单次数值更有意义。\n"
-                            "2. 如在医生或科普视频指引下需要做阿姆斯勒方格自测、控糖控压或护眼热敷，请保持规律记录。\n"
-                            "3. 急诊提醒：一旦出现突发视力骤降、眼前大面积黑影遮挡、持续闪光感或明显眼痛，请立即前往眼科急诊线下评估。"
+                            f"很多朋友看到「{topic}」时会有点担心，其实先不用慌。简单来说，{art_highlights or '它与眼底或视功能健康密切相关，早发现早管理都很稳妥。'}\n\n"
+                            "平时可以顺手做好的几件小事：\n"
+                            "1. 按医生或眼健康管家的提醒定期复查眼底或常规视力，把前后两次结果放在一起对比最有参考价值。\n"
+                            "2. 如果平时觉得眼睛发糊、干涩或看直线发弯，可以记一下是左眼还是右眼、持续了几天，来找我做一次温和预问诊或直接带给医生看。\n"
+                            "3. 急诊提醒：如果突然出现视力明显下降、眼前大量黑影飞蚊、闪光感或剧烈眼痛头痛，请别等待，尽快前往眼科急诊排查。"
                         )
                     if not clinical_text:
-                        ref_titles = "、".join(a["title"] for a in articles if a.get("title"))
+                        ref_titles = "；".join(f"{a['title']}（{a['domain']}）" for a in articles if a.get("title"))
                         clinical_text = (
-                            f"临床关注方向（{topic}）：\n"
-                            "- 影像与检查联合评估：眼底彩照可作为初筛底图，必要时结合黄斑 OCT、眼压测量、前房角镜或视野检查明确结构与功能改变。\n"
-                            "- 随访与分诊边界：高危异常或动态进展提示需缩短复查周期并转交专科面诊；突发急症表现需优先绿色通道急诊。\n"
-                            f"- 参考检索文献：{ref_titles or '眼科临床筛查指南共识'}。\n"
-                            "- 声明：本条由智能体自动整理并经合规校验，仅作临床参考与患者宣教辅助，不作为独立确诊或处方依据。"
+                            f"**核心临床要点（{topic}）**：\n"
+                            "- **指南与文献参考**：" + (ref_titles or "中华医学会眼科学分会及 AAO 现行临床诊疗指南共识") + "。\n"
+                            "- **鉴别诊断与必查辅助检查**：眼底彩照可作为初筛底图，临床确诊与分期需结合裂隙灯、黄斑结构 OCT/OCTA、Goldmann 眼压、房角镜、视野或 FFA 等针对性检查。\n"
+                            "- **随访与转诊边界**：高危异常、活动性渗出/新生血管或动态进展提示须纳入 L3/L4 缩短复查周期并转眼底/专科面诊；突发急症症状优先绿色通道急诊。\n"
+                            "- **医学边界**：本条目仅作临床循证参考，不作为最终临床确诊结论或具体处方依据。"
                         )
                     return patient_text, clinical_text, mode
 
@@ -1122,6 +1140,9 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
                 if final_cat not in keywords:
                     keywords.append(final_cat)
 
+                authority_label = " / ".join(
+                    dict.fromkeys(str(a.get("domain") or "").strip() for a in articles if a.get("domain"))
+                ) or "Agent 循证文献检索与双视角整理"
                 draft = {
                     "code": code,
                     "title": strip_emoji(topic),
@@ -1134,6 +1155,8 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
                     "source_meta": {
                         "origin": "agent_curated",
                         "synthesis_mode": synth_mode,
+                        "authority": authority_label,
+                        "knowledge_type": "临床与科普",
                         "curated_utc": datetime.now(timezone.utc).isoformat(),
                     },
                     "created_by": "agent",
@@ -1192,6 +1215,9 @@ def create_app(settings=None, *, engine=None, fetcher=None, visual_origin=None, 
         @app.get("/knowledge", include_in_schema=False)
         @app.get("/knowledge/{subpath:path}", include_in_schema=False)
         def frontend_root(subpath: str = ""):
-            return FileResponse(str(frontend_index))
+            return FileResponse(
+                str(frontend_index),
+                headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+            )
 
     return app

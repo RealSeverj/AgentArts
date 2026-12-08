@@ -60,7 +60,7 @@ const assistantMessages = ref([
   {
     id: "doc-welcome",
     who: "agent",
-    text: "医生您好，可针对当前患者的影像分期、病灶定位或指南边界发起追问。",
+    text: "医生您好，可针对当前患者的影像分期、病灶定位进行复核，或直接进行眼科临床知识问答。",
     streaming: false,
     liveStep: null,
     liveSteps: [],
@@ -74,8 +74,10 @@ const assistantScrollRef = ref(null);
 let scrollRafId = 0;
 
 const doctorQuickPrompts = [
-  { label: "总结复核要点", action: "report_or_diagnose", query: "请结合病史总结当前眼别的临床复核要点" },
-  { label: "LS/DN 鉴别边界", action: "education", query: "请说明激光瘢痕 LS 与玻璃膜疣 DN 的临床鉴别边界" },
+  { label: "总结当前眼别复核要点", action: "report_or_diagnose", query: "请结合病史总结当前眼别的临床复核要点" },
+  { label: "DR 4-2-1 与 DME 指南", action: "education", query: "请依据国内外指南说明重度 NPDR 的 4-2-1 判定标准与 DME 的 OCT 评估路径" },
+  { label: "青光眼高杯盘比鉴别", action: "education", query: "请依据青光眼指南说明高杯盘比与生理性大视杯的鉴别要点及规范检查组合" },
+  { label: "LS / DN / AMD 鉴别边界", action: "education", query: "请说明激光瘢痕 LS、玻璃膜疣 DN 与湿性 AMD 的临床鉴别边界" },
 ];
 
 const filteredPatients = computed(() => {
@@ -237,10 +239,22 @@ async function runAiDiagnosis() {
   }
 }
 
+function buildAssistantHistoryPayload() {
+  return assistantMessages.value
+    .filter((m) => m.id !== "doc-welcome" && !m.streaming && (m.text || "").trim())
+    .slice(-6)
+    .map((m) => ({
+      role: m.who === "user" ? "user" : "assistant",
+      content: String(m.text || "").trim().slice(0, 1000),
+    }));
+}
+
 async function sendAssistant(text, action = "auto", { onStageUpdate } = {}) {
   const q = (text || "").trim();
-  if (!q || assistantSending.value || !selectedPhone.value) return;
+  if (!q || assistantSending.value) return;
+  if (!selectedPhone.value && action === "report_or_diagnose") return;
   appState.doctorAssistantOpen = true;
+  const historyPayload = buildAssistantHistoryPayload();
   assistantMessages.value.push({
     id: `du-${Date.now()}-${Math.random()}`,
     who: "user",
@@ -252,8 +266,8 @@ async function sendAssistant(text, action = "auto", { onStageUpdate } = {}) {
     who: "agent",
     text: "",
     streaming: true,
-    liveStep: { step: 1, total: 4, label: "正在关联当前患者临床档案..." },
-    liveSteps: [{ step: 1, agent: "H1 · 档案调度", label: "正在关联当前患者临床档案..." }],
+    liveStep: { step: 1, total: 5, label: "正在检索权威指南与患者临床档案..." },
+    liveSteps: [{ step: 1, agent: "H1 · 临床调度", label: "正在检索权威指南与患者临床档案..." }],
     clinical_level: null,
     agent_trace: [],
     citations: [],
@@ -271,10 +285,11 @@ async function sendAssistant(text, action = "auto", { onStageUpdate } = {}) {
         role: "doctor",
         backend: activeBackend,
         session_id: appState.sessionIds[`doctor_${activeBackend}`],
-        phone: selectedPhone.value,
+        phone: selectedPhone.value || null,
         action,
         eye: activeEye.value,
         query: q,
+        history: historyPayload,
       },
       {
         onTrace: (st) => {
@@ -333,10 +348,14 @@ watch(() => assistantMessages.value.length, () => nextTick(scrollAssistantSmooth
 onMounted(async () => {
   await loadPatientsList();
   const initialQ = typeof route.query.q === "string" ? route.query.q.trim() : "";
+  const initialAction =
+    typeof route.query.action === "string" && ["auto", "education", "report_or_diagnose", "symptom"].includes(route.query.action)
+      ? route.query.action
+      : "auto";
   if (initialQ) {
     appState.doctorAssistantOpen = true;
     router.replace({ path: "/doctor" });
-    await sendAssistant(initialQ, "auto");
+    await sendAssistant(initialQ, initialAction);
   }
 });
 </script>
@@ -920,6 +939,7 @@ onMounted(async () => {
                 :has-text="false"
                 :live-step="m.liveStep"
                 :live-steps="m.liveSteps"
+                role="doctor"
                 compact
               />
               <template v-else>
@@ -934,6 +954,7 @@ onMounted(async () => {
                 <RichMediaCards
                   v-if="!m.streaming && m.media_cards?.length"
                   :cards="m.media_cards"
+                  role="doctor"
                   compact
                 />
                 <ThinkingCapsule
@@ -943,6 +964,7 @@ onMounted(async () => {
                   :live-steps="m.liveSteps"
                   :agent-trace="m.agent_trace"
                   :citations="m.citations"
+                  role="doctor"
                   compact
                 />
               </template>
@@ -955,7 +977,7 @@ onMounted(async () => {
           input-id="docAssistInput"
           :disabled="assistantSending"
           :quick-prompts="doctorQuickPrompts"
-          placeholder="输入临床追问..."
+          placeholder="输入临床指南追问或影像复核问题..."
           compact
           @submit="submitAssistantInput"
           @pick-prompt="(p) => sendAssistant(p.query, p.action)"

@@ -75,6 +75,12 @@ class AgentQueryRequest(BaseModel):
     query: str = Field(min_length=1, max_length=4000)
 
 
+class ChatHistoryItem(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=1200)
+
+
 class PortalChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: Literal["patient", "doctor"]
@@ -84,6 +90,7 @@ class PortalChatRequest(BaseModel):
     eye: Literal["left", "right", "auto"] = "auto"
     query: str = Field(default="", max_length=2000)
     session_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    history: list[ChatHistoryItem] = Field(default_factory=list, max_length=16)
 
 
 def _utc_now() -> str:

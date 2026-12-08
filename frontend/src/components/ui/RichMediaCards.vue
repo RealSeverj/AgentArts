@@ -15,14 +15,22 @@ import {
 const props = defineProps({
   cards: { type: Array, default: () => [] },
   compact: { type: Boolean, default: false },
+  role: { type: String, default: "patient" },
 });
 
 const expandedPlayers = reactive({});
 const checkedMap = reactive({});
 
 const checklists = computed(() => (props.cards || []).filter((c) => c?.type === "care_checklist"));
-const videos = computed(() => (props.cards || []).filter((c) => c?.type === "bilibili_video"));
+const videos = computed(() =>
+  props.role === "doctor"
+    ? []
+    : (props.cards || []).filter((c) => c?.type === "bilibili_video")
+);
 const articles = computed(() => (props.cards || []).filter((c) => c?.type === "medical_article"));
+const hasVisibleCards = computed(
+  () => checklists.value.length + videos.value.length + articles.value.length > 0
+);
 
 function togglePlayer(bvid) {
   expandedPlayers[bvid] = !expandedPlayers[bvid];
@@ -51,7 +59,7 @@ function safeExternalHref(url) {
 </script>
 
 <template>
-  <div v-if="cards && cards.length" class="mt-3.5 space-y-3.5">
+  <div v-if="hasVisibleCards" class="mt-3.5 space-y-3.5">
     <!-- 1. Interactive Pre-visit / Clinical Checklist Cards -->
     <section
       v-for="card in checklists"
@@ -184,7 +192,7 @@ function safeExternalHref(url) {
     <section v-if="articles.length" class="space-y-2">
       <div class="flex items-center gap-1.5 text-caption font-semibold tracking-wide text-ink-muted">
         <BookOpen class="h-3.5 w-3.5 text-apricot-700" />
-        <span>实时眼科医学参考与科普延伸阅读</span>
+        <span>{{ role === "doctor" ? "权威临床文献与指南参考" : "眼健康科普延伸阅读" }}</span>
       </div>
       <div class="grid grid-cols-1 gap-2.5" :class="compact ? '' : 'sm:grid-cols-2'">
         <a

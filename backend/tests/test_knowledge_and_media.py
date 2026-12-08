@@ -184,6 +184,112 @@ class KnowledgeAndMediaTests(unittest.TestCase):
                 self.assertEqual(del_custom.status_code, 200)
                 self.assertTrue(del_custom.json()["deleted"])
 
+    def test_role_filtered_knowledge_api_pure_doctor_media_and_history_sanitization(self):
+        from backend.cloud_bridge import sanitize_history_for_cloud
+        from cloud_agent.graph import _collect_media_cards
+
+        # 1. History sanitization strips PII & local URLs
+        sanitized = sanitize_history_for_cloud(
+            [
+                {"role": "user", "content": "我是张建国 13800138001 看报告 http://127.0.0.1:8000/v1/his/reports/R1/patient.html"},
+                {"role": "assistant", "content": "张建国您好，已为您整理报告"},
+            ],
+            patient_name="张建国",
+            phone="13800138001",
+            role="patient",
+        )
+        self.assertEqual(len(sanitized), 2)
+        for turn in sanitized:
+            self.assertNotIn("张建国", turn["content"])
+            self.assertNotIn("13800138001", turn["content"])
+            self.assertNotIn("http://", turn["content"])
+            self.assertNotIn("/v1/his/", turn["content"])
+
+        # 2. Doctor media cards NEVER include Bilibili videos or Baike/Bilibili articles
+        doc_cards = _collect_media_cards(
+            query="重度NPDR 4-2-1 规则与黄斑水肿 OCT 评估",
+            label_codes=["DR3"],
+            role="doctor",
+            intent="knowledge_education",
+            active_report=None,
+            urgent_detected=False,
+            knowledge_entries=[
+                {
+                    "code": "SRC_AGENT_TEST",
+                    "videos": [{"type": "bilibili_video", "bvid": "BV1TEST", "title": "视频"}],
+                    "articles": [{"type": "medical_article", "url": "https://baike.baidu.com/item/x", "domain": "baike.baidu.com", "title": "百科"}],
+                }
+            ],
+            allow_network=False,
+        )
+        self.assertTrue(doc_cards)
+        self.assertFalse(any(c.get("type") == "bilibili_video" for c in doc_cards))
+        self.assertFalse(any("baike.baidu.com" in str(c.get("url", "")) or "bilibili.com" in str(c.get("url", "")) for c in doc_cards))
+        self.assertTrue(all(c.get("type") in {"medical_article", "care_checklist"} for c in doc_cards))
+
+        # 3. Knowledge Hub API role & knowledge_type filtering + doctor chat stream purity
+        with TemporaryDirectory() as tmp:
+            settings = Settings(api_key="test-kb-role-secret-key-32bytes-ok", hospital_root=Path(tmp) / "hospital")
+            app = create_app(settings, engine=SequencedEngine())
+            with TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000)) as client:
+                doc_kb = client.get("/v1/his/knowledge?role=doctor").json()
+                self.assertTrue(doc_kb["items"])
+                self.assertFalse(any(it["audience"] == "patient" for it in doc_kb["items"]))
+                self.assertTrue(any(it["code"] == "SRC_DOC_DR_DME_GUIDELINE" and it["authority"] for it in doc_kb["items"]))
+
+                pat_inq = client.get("/v1/his/knowledge?role=patient&knowledge_type=智能问诊").json()
+                self.assertGreaterEqual(len(pat_inq["items"]), 5)
+                self.assertTrue(all(it["knowledge_type"] == "智能问诊" for it in pat_inq["items"]))
+
+                doc_chat = client.post(
+                    "/v1/his/portal/chat/stream",
+                    json={
+                        "role": "doctor",
+                        "backend": "local",
+                        "action": "education",
+                        "query": "请依据指南说明青光眼高杯盘比与生理性大视杯的鉴别与检查路径",
+                    },
+                )
+                self.assertEqual(doc_chat.status_code, 200)
+                doc_done = [payload for name, payload in _parse_sse_events(doc_chat.text) if name == "done"][-1]
+                self.assertFalse(any(c.get("type") == "bilibili_video" for c in doc_done.get("media_cards") or []))
+                self.assertFalse(any(c["code"].startswith(("SRC_POP_", "SRC_INQ_")) for c in doc_done.get("citations") or []))
+
+                # Streaming two-phase patient inquiry: turn 1 emits inquiry_card only (no premature videos), turn 2 answers fully
+                p_turn1 = client.post(
+                    "/v1/his/portal/chat/stream",
+                    json={
+                        "role": "patient",
+                        "backend": "local",
+                        "action": "symptom",
+                        "query": "我最近看门框和直线觉得有点发弯，需要去医院查什么呀？",
+                    },
+                )
+                self.assertEqual(p_turn1.status_code, 200)
+                p1_done = [payload for name, payload in _parse_sse_events(p_turn1.text) if name == "done"][-1]
+                self.assertTrue(p1_done.get("needs_followup"))
+                self.assertIsNotNone(p1_done.get("inquiry_card"))
+                self.assertFalse(any(c.get("type") == "bilibili_video" for c in p1_done.get("media_cards") or []))
+
+                p_turn2 = client.post(
+                    "/v1/his/portal/chat/stream",
+                    json={
+                        "role": "patient",
+                        "backend": "local",
+                        "action": "symptom",
+                        "query": "已补充问诊信息：受累眼别：右眼；持续时间：一两周左右；近期情况：有糖尿病、高血压或高度近视。",
+                        "history": [
+                            {"role": "user", "content": "我最近看门框和直线觉得有点发弯，需要去医院查什么呀？"},
+                            {"role": "assistant", "content": p1_done["reply"]},
+                        ],
+                    },
+                )
+                self.assertEqual(p_turn2.status_code, 200)
+                p2_done = [payload for name, payload in _parse_sse_events(p_turn2.text) if name == "done"][-1]
+                self.assertFalse(p2_done.get("needs_followup"))
+                self.assertIsNone(p2_done.get("inquiry_card"))
+                self.assertIn("眼底病专科", p2_done["reply"])
+
 
 if __name__ == "__main__":
     unittest.main()

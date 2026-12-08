@@ -19,17 +19,18 @@ const props = defineProps({
   agentTrace: { type: Array, default: () => [] },
   citations: { type: Array, default: () => [] },
   compact: { type: Boolean, default: false },
+  role: { type: String, default: "patient" },
 });
 
 const expanded = ref(false);
 
-const stages = [
+const stages = computed(() => [
   { key: "A1", short: "导诊守门", prefixes: ["H1", "A1"] },
-  { key: "K1", short: "知识检索", prefixes: ["K1"] },
-  { key: "M1", short: "富媒体", prefixes: ["M1"] },
-  { key: "CORE", short: "临床分析", prefixes: ["V1", "B1", "A2", "A3", "A4"] },
+  { key: "K1", short: props.role === "doctor" ? "指南检索" : "科普问诊库", prefixes: ["K1"] },
+  { key: "M1", short: props.role === "doctor" ? "权威文献" : "科普资源", prefixes: ["M1"] },
+  { key: "CORE", short: props.role === "doctor" ? "循证分析" : "管家回复", prefixes: ["V1", "B1", "A2", "A3", "A4"] },
   { key: "S1", short: "安全护栏", prefixes: ["S1"] },
-];
+]);
 
 const traceSteps = computed(() => {
   if (props.agentTrace?.length) return props.agentTrace;
@@ -47,16 +48,16 @@ const seenPrefixes = computed(() => {
 });
 
 const activeStageIndex = computed(() => {
-  if (!props.streaming) return stages.length;
+  if (!props.streaming) return stages.value.length;
   const current = String(props.liveStep?.agent || props.liveStep?.label || "");
   const m = /^([A-Z]\d)/.exec(current.trim());
   if (!m) return 0;
   const code = m[1];
-  const idx = stages.findIndex((s) => s.prefixes.includes(code));
+  const idx = stages.value.findIndex((s) => s.prefixes.includes(code));
   return idx >= 0 ? idx : 0;
 });
 
-const activeStage = computed(() => stages[Math.min(activeStageIndex.value, stages.length - 1)] || stages[0]);
+const activeStage = computed(() => stages.value[Math.min(activeStageIndex.value, stages.value.length - 1)] || stages.value[0]);
 
 function stageStatus(idx, stage) {
   const matched = stage.prefixes.some((p) => seenPrefixes.value.has(p));
@@ -217,12 +218,14 @@ const liveLabel = computed(() => {
           </div>
 
           <div v-if="citations.length" class="border-t border-line-subtle pt-2.5">
-            <div class="mb-2 text-label font-semibold text-ink-main">引用医学知识条款</div>
+            <div class="mb-2 text-label font-semibold text-ink-main">
+              {{ role === "doctor" ? "权威临床参考条款" : "参考科普与问诊依据" }}
+            </div>
             <div class="flex flex-wrap gap-1.5">
               <RouterLink
                 v-for="c in citations"
                 :key="c.code"
-                :to="{ path: '/knowledge', query: { q: c.code } }"
+                :to="{ path: '/knowledge', query: { q: c.code, role } }"
                 class="m3-pressable inline-flex items-center gap-1.5 rounded-full bg-surface-pure px-2.5 py-1 text-caption font-medium text-sage-800 ring-1 ring-line-subtle transition-colors hover:border-sage-400 hover:bg-sage-tint"
                 title="点击前往眼科知识库查看对应条目"
               >
